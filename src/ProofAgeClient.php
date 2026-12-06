@@ -10,12 +10,12 @@ use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
-use Psr\Http\Message\RequestInterface;
 use ProofAge\Laravel\Exceptions\AuthenticationException;
 use ProofAge\Laravel\Exceptions\ProofAgeException;
 use ProofAge\Laravel\Exceptions\ValidationException;
 use ProofAge\Laravel\Resources\VerificationResource;
 use ProofAge\Laravel\Resources\WorkspaceResource;
+use Psr\Http\Message\RequestInterface;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponseAlias;
 
 class ProofAgeClient

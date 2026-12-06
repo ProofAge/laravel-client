@@ -2,8 +2,10 @@
 
 namespace ProofAge\Laravel\Tests;
 
+use Illuminate\Http\Client\ResponseSequence;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
+use ProofAge\Laravel\Exceptions\ProofAgeException;
 use ProofAge\Laravel\ProofAgeClient;
 use ProofAge\Laravel\Resources\VerificationResource;
 
@@ -289,7 +291,7 @@ class VerificationResourceTest extends TestCase
         try {
             $client->verifications('ver_1')->downloadMedia('med_1');
             $this->fail('Expected the 429 to surface instead of being retried.');
-        } catch (\ProofAge\Laravel\Exceptions\ProofAgeException $exception) {
+        } catch (ProofAgeException $exception) {
             $this->assertSame(429, $exception->getCode());
         }
 
@@ -312,7 +314,7 @@ class VerificationResourceTest extends TestCase
 
     public function test_download_retry_attempts_can_be_raised_for_connection_failures(): void
     {
-        if (! method_exists(\Illuminate\Http\Client\ResponseSequence::class, 'pushFailedConnection')) {
+        if (! method_exists(ResponseSequence::class, 'pushFailedConnection')) {
             $this->markTestSkipped('This Laravel version cannot fake a failed connection in a sequence.');
         }
 

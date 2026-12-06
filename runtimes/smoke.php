@@ -18,6 +18,7 @@ use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Application;
 use ProofAge\Laravel\Exceptions\AuthenticationException;
 use ProofAge\Laravel\Facades\ProofAge;
+use ProofAge\Laravel\ProofAgeClientFactory;
 
 const VERIFICATION_ID = '550e8400-e29b-41d4-a716-446655440000';
 
@@ -98,7 +99,7 @@ step($report, 'downloadMedia (stream)', function () use ($bytes) {
 
 step($report, 'a wrong secret is refused (AuthenticationException)', function () {
     config(['proofage.secret_key' => 'sk_test_runtime_smoke-wrong']);
-    $wrong = (new \ProofAge\Laravel\ProofAgeClientFactory)->make();
+    $wrong = (new ProofAgeClientFactory)->make();
 
     try {
         $wrong->workspace()->get();
