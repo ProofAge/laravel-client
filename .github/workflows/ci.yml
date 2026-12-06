@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [ main, master, develop ]
+    branches: [ main, master, develop, 'legacy/**' ]
   pull_request:
-    branches: [ main, master, develop ]
+    branches: [ main, master, develop, 'legacy/**' ]
 
 jobs:
   test:
@@ -67,3 +67,38 @@ jobs:
       with:
         file: ./build/logs/clover.xml
         fail_ci_if_error: false
+
+  # runtimes/run.sh: a fresh laravel/laravel skeleton with the packed package, signed requests to a
+  # stand-in API that re-checks every signature with its own code (X-Timestamp included).
+  runtimes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    name: Skeleton Laravel ${{ matrix.laravel }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - laravel: '10'
+            php-version: '8.1'
+          - laravel: '11'
+            php-version: '8.2'
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: shivammathur/setup-php@v2
+      with:
+        php-version: ${{ matrix.php-version }}
+        extensions: mbstring, intl, zip, gd
+        tools: composer
+        coverage: none
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+
+    - name: Boot the skeleton and send signed requests
+      env:
+        STAND_IN_IDEMPOTENCY: 'off' # this line sends no Idempotency-Key
+      run: runtimes/run.sh ${{ matrix.laravel }}

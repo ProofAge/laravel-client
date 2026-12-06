@@ -3,12 +3,14 @@
 namespace ProofAge\Laravel;
 
 use Exception;
+use GuzzleHttp\Middleware;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
+use Psr\Http\Message\RequestInterface;
 use ProofAge\Laravel\Exceptions\AuthenticationException;
 use ProofAge\Laravel\Exceptions\ProofAgeException;
 use ProofAge\Laravel\Exceptions\ValidationException;
@@ -51,8 +53,7 @@ class ProofAgeClient
         ]);
 
         if (! empty($files)) {
-            $signature = $this->generateHmacSignatureForFiles($method, $endpoint, $data, $files);
-            $request = $request->withHeaders(['X-HMAC-Signature' => $signature]);
+            $request = $this->signEachAttempt($request, $this->canonicalRequestForFiles($method, $endpoint, $data, $files));
 
             foreach ($files as $name => $file) {
                 if ($file instanceof UploadedFile) {
@@ -66,8 +67,7 @@ class ProofAgeClient
         } else {
             // JSON: serialize body once, sign raw bytes, send the same bytes
             $rawBody = ! empty($data) ? json_encode($data) : '';
-            $signature = $this->generateHmacSignature($method, $endpoint, $rawBody);
-            $request = $request->withHeaders(['X-HMAC-Signature' => $signature]);
+            $request = $this->signEachAttempt($request, $this->canonicalRequest($method, $endpoint, $rawBody));
 
             if ($rawBody !== '') {
                 $response = $request
@@ -95,13 +95,11 @@ class ProofAgeClient
     public function makeStreamedRequest(string $method, string $endpoint, ?string $sink = null): Response
     {
         $url = $this->buildUrl($endpoint);
-        $signature = $this->generateHmacSignature($method, $endpoint, '');
 
-        $request = $this->newDownloadHttpRequest()->withHeaders([
+        $request = $this->signEachAttempt($this->newDownloadHttpRequest()->withHeaders([
             'X-API-Key' => $this->config['api_key'],
-            'X-HMAC-Signature' => $signature,
             'Accept' => '*/*',
-        ]);
+        ]), $this->canonicalRequest($method, $endpoint, ''));
 
         $request = $sink === null
             ? $request->withOptions(['stream' => true])
@@ -186,22 +184,44 @@ class ProofAgeClient
     }
 
     /**
-     * Generate HMAC signature for non-file requests using the raw body bytes.
+     * Adds X-Timestamp and X-HMAC-Signature to every attempt of the request.
+     *
+     * The API verifies the signature over "{X-Timestamp}." followed by the canonical string below
+     * (accepted within 300 seconds, and a timestamped request other than GET/HEAD only once, as
+     * 401 REPLAYED_REQUEST otherwise). The timestamp is read when each attempt is sent, so a retry
+     * is signed afresh and is not refused as a replay.
      */
-    protected function generateHmacSignature(string $method, string $endpoint, string $rawBody = ''): string
+    protected function signEachAttempt(PendingRequest $request, string $canonicalRequest): PendingRequest
+    {
+        $secret = $this->config['secret_key'];
+
+        return $request->withMiddleware(Middleware::mapRequest(
+            static function (RequestInterface $request) use ($secret, $canonicalRequest): RequestInterface {
+                $timestamp = (string) time();
+
+                return $request
+                    ->withHeader('X-Timestamp', $timestamp)
+                    ->withHeader('X-HMAC-Signature', hash_hmac('sha256', $timestamp.'.'.$canonicalRequest, $secret));
+            }
+        ));
+    }
+
+    /**
+     * Canonical string of a request without files: method + path + the raw body bytes.
+     */
+    protected function canonicalRequest(string $method, string $endpoint, string $rawBody = ''): string
     {
         $method = strtoupper($method);
         $path = '/'.$this->config['version'].'/'.ltrim($endpoint, '/');
 
-        $canonicalRequest = $method.$path.$rawBody;
-
-        return hash_hmac('sha256', $canonicalRequest, $this->config['secret_key']);
+        return $method.$path.$rawBody;
     }
 
     /**
-     * Generate HMAC signature for multipart requests with files.
+     * Canonical string of a multipart request: method + path, the sorted fields as an RFC 3986 query,
+     * and the sorted SHA-256 hashes of the files.
      */
-    protected function generateHmacSignatureForFiles(string $method, string $endpoint, array $data, array $files): string
+    protected function canonicalRequestForFiles(string $method, string $endpoint, array $data, array $files): string
     {
         $method = strtoupper($method);
         $path = '/'.$this->config['version'].'/'.ltrim($endpoint, '/');
@@ -212,9 +232,29 @@ class ProofAgeClient
         $fileHashes = $this->collectFileHashes($files);
         sort($fileHashes);
 
-        $canonicalRequest = $method.$path."\n".$fieldsString."\n".implode(',', $fileHashes);
+        return $method.$path."\n".$fieldsString."\n".implode(',', $fileHashes);
+    }
 
-        return hash_hmac('sha256', $canonicalRequest, $this->config['secret_key']);
+    /**
+     * HMAC of a non-file request. With a timestamp the signed string starts with "{timestamp}.";
+     * without one it is the legacy canonical string alone.
+     */
+    protected function generateHmacSignature(string $method, string $endpoint, string $rawBody = '', ?string $timestamp = null): string
+    {
+        return $this->hmac($this->canonicalRequest($method, $endpoint, $rawBody), $timestamp);
+    }
+
+    /**
+     * HMAC of a multipart request with files; see generateHmacSignature() for the timestamp.
+     */
+    protected function generateHmacSignatureForFiles(string $method, string $endpoint, array $data, array $files, ?string $timestamp = null): string
+    {
+        return $this->hmac($this->canonicalRequestForFiles($method, $endpoint, $data, $files), $timestamp);
+    }
+
+    private function hmac(string $canonicalRequest, ?string $timestamp): string
+    {
+        return hash_hmac('sha256', ($timestamp === null ? '' : $timestamp.'.').$canonicalRequest, $this->config['secret_key']);
     }
 
     protected function canonicalizeArrayForQuery(array $input): array

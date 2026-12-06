@@ -1,5 +1,12 @@
 # ProofAge Laravel Client — Age Verification for Laravel
 
+> **Laravel 10 and 11.** This package's `0.4.x` line is the last one that installs on Laravel 10 and 11; it only receives
+> the fixes needed to keep working against the API (since 0.4.1: `X-Timestamp` signing, which new workspaces require
+> from 2027-01-01, and the `api.proofage.net` default). Newer releases need Laravel 12 or 13. For new work on Laravel
+> 10 or 11, use [`proofage/php-sdk`](https://packagist.org/packages/proofage/php-sdk) directly: it has no framework dependency,
+> signs every request with a timestamp, sends an `Idempotency-Key` on creates and corrects clock skew.
+
+
 **Platform:** https://proofage.xyz | **Packagist:** https://packagist.org/packages/proofage/laravel-client
 
 A Laravel package for integrating with the ProofAge API, featuring automatic HMAC authentication and a fluent interface.
@@ -33,7 +40,7 @@ Configure your environment variables:
 ```env
 PROOFAGE_API_KEY=your-api-key
 PROOFAGE_SECRET_KEY=your-secret-key
-PROOFAGE_BASE_URL=https://api.proofage.xyz
+PROOFAGE_BASE_URL=https://api.proofage.net
 PROOFAGE_VERSION=v1
 ```
 

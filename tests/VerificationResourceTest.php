@@ -254,9 +254,11 @@ class VerificationResourceTest extends TestCase
 
         $client->verifications('ver_1')->downloadMedia('med_1');
 
-        $expected = hash_hmac('sha256', 'GET/v1/verifications/ver_1/media/med_1', 'test-secret-key');
+        Http::assertSent(function ($request) {
+            $timestamp = $request->header('X-Timestamp')[0];
 
-        Http::assertSent(fn ($request) => $request->header('X-HMAC-Signature')[0] === $expected);
+            return $request->header('X-HMAC-Signature')[0] === hash_hmac('sha256', $timestamp.'.GET/v1/verifications/ver_1/media/med_1', 'test-secret-key');
+        });
     }
 
     public function test_download_media_to_writes_the_file_to_disk(): void
@@ -310,6 +312,10 @@ class VerificationResourceTest extends TestCase
 
     public function test_download_retry_attempts_can_be_raised_for_connection_failures(): void
     {
+        if (! method_exists(\Illuminate\Http\Client\ResponseSequence::class, 'pushFailedConnection')) {
+            $this->markTestSkipped('This Laravel version cannot fake a failed connection in a sequence.');
+        }
+
         Http::fake([
             'api.test.com/v1/verifications/ver_1/media/med_1' => Http::sequence()
                 ->pushFailedConnection()
@@ -425,13 +431,10 @@ class VerificationResourceTest extends TestCase
         $this->assertNull($result);
 
         $expectedBody = json_encode(['reason' => 'text here']);
-        $expectedSignature = hash_hmac(
-            'sha256',
-            'POST/v1/verifications/ver_123/blocked-face'.$expectedBody,
-            'test-secret-key'
-        );
+        Http::assertSent(function ($request) use ($expectedBody) {
+            $timestamp = $request->header('X-Timestamp')[0] ?? '';
+            $expectedSignature = hash_hmac('sha256', $timestamp.'.POST/v1/verifications/ver_123/blocked-face'.$expectedBody, 'test-secret-key');
 
-        Http::assertSent(function ($request) use ($expectedBody, $expectedSignature) {
             return $request->method() === 'POST'
                 && str_contains($request->url(), '/v1/verifications/ver_123/blocked-face')
                 && $request->body() === $expectedBody
@@ -449,19 +452,17 @@ class VerificationResourceTest extends TestCase
         $client->workspace()->get();
         $client->verifications('ver_123')->blockFace();
 
-        $expectedSignature = hash_hmac(
-            'sha256',
-            'POST/v1/verifications/ver_123/blocked-face',
-            'test-secret-key'
-        );
-
         $blockedFaceRequest = Http::recorded()
             ->map(fn (array $pair) => $pair[0])
             ->first(fn ($request) => str_contains($request->url(), '/v1/verifications/ver_123/blocked-face'));
 
         $this->assertNotNull($blockedFaceRequest);
         $this->assertSame(['test-api-key'], $blockedFaceRequest->header('X-API-Key'));
-        $this->assertSame([$expectedSignature], $blockedFaceRequest->header('X-HMAC-Signature'));
+        $timestamp = $blockedFaceRequest->header('X-Timestamp')[0];
+        $this->assertSame(
+            [hash_hmac('sha256', $timestamp.'.POST/v1/verifications/ver_123/blocked-face', 'test-secret-key')],
+            $blockedFaceRequest->header('X-HMAC-Signature')
+        );
     }
 
     public function test_block_face_throws_when_no_id(): void

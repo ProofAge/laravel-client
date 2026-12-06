@@ -2,6 +2,7 @@
 
 namespace ProofAge\Laravel\Tests;
 
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use ProofAge\Laravel\Exceptions\AuthenticationException;
@@ -195,5 +196,157 @@ class ProofAgeClientTest extends TestCase
                 && $request->hasHeader('X-HMAC-Signature')
                 && $request->hasHeader('X-API-Key');
         });
+    }
+
+    /**
+     * @return array{secret: string, json: array, multipart: array, timestamped: array}
+     */
+    private function vectors(): array
+    {
+        return json_decode((string) file_get_contents(__DIR__.'/Support/hmac-vectors.json'), true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    private function invokeProtected(string $method, array $arguments): mixed
+    {
+        $reflection = new \ReflectionMethod($this->client, $method);
+        $reflection->setAccessible(true);
+
+        return $reflection->invoke($this->client, ...$arguments);
+    }
+
+    public function test_the_timestamped_json_golden_vectors_match(): void
+    {
+        $client = new ProofAgeClient(['api_key' => 'k', 'secret_key' => $this->vectors()['secret'], 'base_url' => 'https://api.test.com', 'version' => 'v1']);
+        $method = new \ReflectionMethod($client, 'generateHmacSignature');
+        $method->setAccessible(true);
+        $checked = 0;
+
+        foreach ($this->vectors()['timestamped'] as $vector) {
+            // This line has no query normalization (it is one of the things php-sdk added later).
+            if ($vector['form'] !== 'json' || isset($vector['query'])) {
+                continue;
+            }
+
+            $endpoint = substr($vector['path'], strlen('/v1/'));
+
+            $this->assertSame(
+                $vector['expected'],
+                $method->invoke($client, $vector['method'], $endpoint, $vector['body'], $vector['timestamp']),
+                $vector['name']
+            );
+            $checked++;
+        }
+
+        $this->assertSame(5, $checked);
+    }
+
+    public function test_the_timestamped_multipart_golden_vectors_match(): void
+    {
+        $client = new ProofAgeClient(['api_key' => 'k', 'secret_key' => $this->vectors()['secret'], 'base_url' => 'https://api.test.com', 'version' => 'v1']);
+        $method = new \ReflectionMethod($client, 'generateHmacSignatureForFiles');
+        $method->setAccessible(true);
+        $checked = 0;
+
+        foreach ($this->vectors()['timestamped'] as $vector) {
+            if ($vector['form'] !== 'multipart') {
+                continue;
+            }
+
+            $files = [];
+
+            foreach ($vector['files'] as $file) {
+                $path = tempnam(sys_get_temp_dir(), 'pa');
+                file_put_contents($path, base64_decode($file['content_base64']));
+                $files[$file['field']] = $path;
+            }
+
+            $signature = $method->invoke($client, $vector['method'], substr($vector['path'], strlen('/v1/')), $vector['fields'], $files, $vector['timestamp']);
+            array_map('unlink', $files);
+
+            $this->assertSame($vector['expected'], $signature, $vector['name']);
+            $checked++;
+        }
+
+        $this->assertSame(6, $checked);
+    }
+
+    public function test_a_request_carries_a_timestamp_and_a_signature_over_it(): void
+    {
+        $client = $this->makeFakedClient(['api.test.com/*' => Http::response(['id' => 'ver_1'], 200)]);
+        $before = time();
+
+        $client->makeRequest('POST', 'verifications', ['callback_url' => 'https://example.com/hook']);
+        $client->makeRequest('GET', 'workspace');
+        $client->makeRequest('POST', 'verifications/ver_1/submit');
+
+        $after = time();
+        $canonical = [
+            'POST/v1/verifications'.json_encode(['callback_url' => 'https://example.com/hook']),
+            'GET/v1/workspace',
+            'POST/v1/verifications/ver_1/submit',
+        ];
+        $seen = 0;
+
+        foreach (Http::recorded() as [$request]) {
+            $timestamp = $request->header('X-Timestamp')[0] ?? '';
+
+            $this->assertMatchesRegularExpression('/^\d{10}$/', $timestamp);
+            $this->assertGreaterThanOrEqual($before, (int) $timestamp);
+            $this->assertLessThanOrEqual($after, (int) $timestamp);
+            $this->assertSame(
+                [hash_hmac('sha256', $timestamp.'.'.$canonical[$seen], 'test-secret-key')],
+                $request->header('X-HMAC-Signature')
+            );
+            $seen++;
+        }
+
+        $this->assertSame(3, $seen);
+    }
+
+    public function test_a_multipart_request_and_a_download_are_signed_with_a_timestamp(): void
+    {
+        $client = $this->makeFakedClient(['api.test.com/*' => Http::response('bytes', 200)]);
+        $path = tempnam(sys_get_temp_dir(), 'pa');
+        file_put_contents($path, 'file-bytes');
+
+        $client->makeRequest('POST', 'verifications/ver_1/media', ['type' => 'selfie'], ['file' => $path]);
+        $client->makeStreamedRequest('GET', 'verifications/ver_1/media/med_1');
+        unlink($path);
+
+        $expected = [
+            "POST/v1/verifications/ver_1/media\ntype=selfie\n".hash('sha256', 'file-bytes'),
+            'GET/v1/verifications/ver_1/media/med_1',
+        ];
+
+        foreach (Http::recorded() as $index => [$request]) {
+            $timestamp = $request->header('X-Timestamp')[0] ?? '';
+
+            $this->assertMatchesRegularExpression('/^\d{10}$/', $timestamp);
+            $this->assertSame([hash_hmac('sha256', $timestamp.'.'.$expected[$index], 'test-secret-key')], $request->header('X-HMAC-Signature'));
+        }
+    }
+
+    public function test_a_retry_is_signed_with_its_own_timestamp(): void
+    {
+        $attempts = [];
+        Http::fake(function ($request) use (&$attempts) {
+            $attempts[] = [$request->header('X-Timestamp')[0] ?? '', $request->header('X-HMAC-Signature')[0] ?? ''];
+
+            if (count($attempts) === 1) {
+                throw new ConnectionException('connection reset');
+            }
+
+            return Http::response(['id' => 'ver_1'], 200);
+        });
+        $client = new ProofAgeClient(['api_key' => 'k', 'secret_key' => 'test-secret-key', 'base_url' => 'https://api.test.com', 'version' => 'v1', 'retry_delay' => 1100]);
+
+        $client->makeRequest('POST', 'verifications/ver_1/submit');
+
+        $this->assertCount(2, $attempts);
+        $this->assertNotSame($attempts[0][0], $attempts[1][0], 'The retry reused the first attempt\'s timestamp, which the API refuses as a replay.');
+
+        foreach ($attempts as [$timestamp, $signature]) {
+            $this->assertSame(hash_hmac('sha256', $timestamp.'.POST/v1/verifications/ver_1/submit', 'test-secret-key'), $signature);
+        }
     }
 }

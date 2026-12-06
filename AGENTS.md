@@ -7,8 +7,8 @@ response shape of every method is below and in the `@param`/`@return` PHPDoc on
 for endpoints + request bodies; response schemas there are incomplete by generator
 limitation — the shapes below are authoritative for responses).
 
-All requests send `X-API-Key` and `X-HMAC-Signature`. Base URL is
-`{base_url}/{version}` (defaults `https://api.proofage.xyz/v1`).
+All requests send `X-API-Key`, `X-Timestamp` (Unix seconds, read on every attempt) and `X-HMAC-Signature`, an HMAC-SHA256 over `{X-Timestamp}.` followed by the canonical string below. Base URL is
+`{base_url}/{version}` (defaults `https://api.proofage.net/v1`).
 
 ## Auth / HMAC
 
