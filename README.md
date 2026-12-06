@@ -4,8 +4,8 @@
 
 > **Laravel 10 or 11?** This package needs Laravel 12 or 13. On Laravel 10 and 11 use
 > [`proofage/php-sdk`](https://packagist.org/packages/proofage/php-sdk) directly. If `composer require proofage/laravel-client` already
-> resolved to `0.4.x` there, make sure you have `0.4.1` or newer: it signs with `X-Timestamp`, which the API requires of new
-> workspaces from 2027-01-01.
+> resolved to `0.4.x` there, make sure you have `0.4.1` or newer: it signs with `X-Timestamp`, which a workspace can require
+> (`401 TIMESTAMP_REQUIRED` without it).
 
 A Laravel package for integrating with the ProofAge API, featuring automatic HMAC authentication and a fluent interface.
 
