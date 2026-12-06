@@ -46,6 +46,23 @@ class ProofAgeClient
 
     public function makeRequest(string $method, string $endpoint, array $data = [], array $files = []): Response
     {
+        $response = $this->sendOnce($method, $endpoint, $data, $files);
+
+        // The API accepts a timestamped request other than GET/HEAD once. Two identical requests signed
+        // in the same second (or a retry within the second) are refused with 401 REPLAYED_REQUEST before
+        // anything ran; sign again in the next second and send once more.
+        if (! in_array(strtoupper($method), ['GET', 'HEAD'], true)
+            && $response->status() === SymfonyResponseAlias::HTTP_UNAUTHORIZED
+            && $response->json('error.code') === 'REPLAYED_REQUEST') {
+            usleep(1_000_000 - (int) (fmod(microtime(true), 1) * 1_000_000) + 20_000);
+            $response = $this->sendOnce($method, $endpoint, $data, $files);
+        }
+
+        return $this->handleResponse($response);
+    }
+
+    protected function sendOnce(string $method, string $endpoint, array $data, array $files): Response
+    {
         $url = $this->buildUrl($endpoint);
 
         $request = $this->newHttpRequest()->withHeaders([
@@ -78,7 +95,7 @@ class ProofAgeClient
             }
         }
 
-        return $this->handleResponse($response);
+        return $response;
     }
 
     /**

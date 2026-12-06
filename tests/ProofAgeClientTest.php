@@ -349,4 +349,37 @@ class ProofAgeClientTest extends TestCase
             $this->assertSame(hash_hmac('sha256', $timestamp.'.POST/v1/verifications/ver_1/submit', 'test-secret-key'), $signature);
         }
     }
+
+    public function test_a_replayed_request_is_signed_again_and_sent_once_more(): void
+    {
+        $attempts = [];
+        Http::fake(function ($request) use (&$attempts) {
+            $attempts[] = $request->header('X-Timestamp')[0] ?? '';
+
+            return count($attempts) === 1
+                ? Http::response(['error' => ['code' => 'REPLAYED_REQUEST', 'message' => 'replayed']], 401)
+                : Http::response(['id' => 'ver_1'], 200);
+        });
+        $client = new ProofAgeClient(['api_key' => 'k', 'secret_key' => 'test-secret-key', 'base_url' => 'https://api.test.com', 'version' => 'v1']);
+
+        $response = $client->makeRequest('POST', 'verifications/ver_1/submit');
+
+        $this->assertSame(200, $response->status());
+        $this->assertCount(2, $attempts);
+        $this->assertNotSame($attempts[0], $attempts[1]);
+    }
+
+    public function test_a_replayed_request_is_not_resent_for_a_get(): void
+    {
+        Http::fake(['api.test.com/*' => Http::response(['error' => ['code' => 'REPLAYED_REQUEST', 'message' => 'x']], 401)]);
+        $client = new ProofAgeClient(['api_key' => 'k', 'secret_key' => 's', 'base_url' => 'https://api.test.com', 'version' => 'v1']);
+
+        $this->expectException(AuthenticationException::class);
+
+        try {
+            $client->makeRequest('GET', 'workspace');
+        } finally {
+            Http::assertSentCount(1);
+        }
+    }
 }

@@ -5,6 +5,9 @@
 > (`401 TIMESTAMP_REQUIRED` without it), and the `api.proofage.net` default). Newer releases need Laravel 12 or 13. For new work on Laravel
 > 10 or 11, use [`proofage/php-sdk`](https://packagist.org/packages/proofage/php-sdk) directly: it has no framework dependency,
 > signs every request with a timestamp, sends an `Idempotency-Key` on creates and corrects clock skew.
+>
+> Keep the server clock right: 0.4.1 stamps requests with it, and the API refuses a timestamp more than 300 seconds off
+> (`401 TIMESTAMP_OUT_OF_RANGE`). 0.4.0 signed without a timestamp and tolerated any clock; this line does not correct skew.
 
 
 **Platform:** https://proofage.xyz | **Packagist:** https://packagist.org/packages/proofage/laravel-client
