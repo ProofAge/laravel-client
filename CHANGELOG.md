@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.18.0 - 2026-12-06
+
+### Changed
+
+- Requires `proofage/php-sdk` ^0.16.0, which fixes runtime failures on Alpine PHP without ext-ctype, 32-bit PHP, hosts that disable
+  `curl_exec`, and PHP on Windows without a CA bundle, and lets a named middleware or listener replace an earlier one.
+- Requires `illuminate/console` and `illuminate/routing`, which the service provider and `proofage:verify-setup` already used.
+  Any Laravel app has both; a trimmed-down install that did not now gets a clear dependency error instead of a missing class.
+
+### Fixed
+
+- The README's middleware example now shows where to register it (a service provider's `boot()`) and why once is enough: under
+  a queue worker or Octane the client lives across requests, and per-request registration stacks copies. Give the middleware a name
+  and registering again replaces it.
+
+### Added
+
+- `runtimes/`: boots a fresh `laravel/laravel` skeleton per supported major with the packed client and sends signed requests to a
+  stand-in API that re-checks every signature. CI runs it for Laravel 12 and 13, and a guard job fails if
+  `composer require proofage/laravel-client` in a Laravel 10 or 11 app resolves to a version that does not sign with `X-Timestamp`.
+
 ## 0.17.0 - 2026-11-21
 
 ### Changed

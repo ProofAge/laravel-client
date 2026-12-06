@@ -2,6 +2,11 @@
 
 **Platform:** https://proofage.net | **Packagist:** https://packagist.org/packages/proofage/laravel-client
 
+> **Laravel 10 or 11?** This package needs Laravel 12 or 13. On Laravel 10 and 11 use
+> [`proofage/php-sdk`](https://packagist.org/packages/proofage/php-sdk) directly. If `composer require proofage/laravel-client` already
+> resolved to `0.4.x` there, make sure you have `0.4.1` or newer: it signs with `X-Timestamp`, which the API requires of new
+> workspaces from 2027-01-01.
+
 A Laravel package for integrating with the ProofAge API, featuring automatic HMAC authentication and a fluent interface.
 
 Full API reference: https://docs.proofage.net/api-reference
@@ -183,25 +188,41 @@ $response->json();
 
 `ProofAgeClient` is the SDK client, so its middleware and events are available: a middleware runs once per HTTP attempt, before signing; events observe the signed request and the response, with the API key and signature masked.
 
+Register them once, in a service provider's `boot()` (`app/Providers/AppServiceProvider.php`). `ProofAgeClient` is a
+singleton that lives as long as the PHP process, which under a queue worker, Laravel Octane, Swoole or RoadRunner is
+many requests and jobs: a middleware or listener registered per request or per job piles up, and the hundredth job runs a
+hundred copies. Give each a name, and registering it again replaces the earlier one instead of adding another.
+
 ```php
+<?php
+
+namespace App\Providers;
+
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 use ProofAge\Laravel\ProofAgeClient;
 use ProofAge\Sdk\Events\ResponseEvent;
 use ProofAge\Sdk\Http\Request;
 use ProofAge\Sdk\Http\Response;
 
-$client = app(ProofAgeClient::class);
+class AppServiceProvider extends ServiceProvider
+{
+    public function boot(): void
+    {
+        $client = $this->app->make(ProofAgeClient::class);
 
-$client->pushMiddleware(fn (Request $request, callable $next): Response => $next(
-    $request->withHeader('X-Request-Id', (string) Str::uuid())
-));
+        $client->pushMiddleware(fn (Request $request, callable $next): Response => $next(
+            $request->withHeader('X-Request-Id', (string) Str::uuid())
+        ), 'request-id');
 
-$client->onResponse(fn (ResponseEvent $e) => Log::info('proofage.response', [
-    'status' => $e->status(),
-    'attempt' => $e->attempt(),
-    'ms' => $e->durationMs(),
-]));
+        $client->onResponse(fn (ResponseEvent $e) => Log::info('proofage.response', [
+            'status' => $e->status(),
+            'attempt' => $e->attempt(),
+            'ms' => $e->durationMs(),
+        ]), 'response-log');
+    }
+}
 ```
 
 See the SDK's README for the full middleware and event API and for what `raw()` on an event exposes.

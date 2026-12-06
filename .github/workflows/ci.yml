@@ -103,3 +103,73 @@ jobs:
       with:
         file: ./build/logs/clover.xml
         fail_ci_if_error: false
+
+  # runtimes/run.sh: a fresh laravel/laravel skeleton per supported major with the packed package,
+  # signed requests to a stand-in API that re-checks every signature with its own code.
+  runtimes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    name: Skeleton Laravel ${{ matrix.laravel }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - laravel: '12'
+            php-version: '8.2'
+          - laravel: '13'
+            php-version: '8.4'
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: shivammathur/setup-php@v2
+      with:
+        php-version: ${{ matrix.php-version }}
+        extensions: mbstring, intl, zip, gd
+        tools: composer
+        coverage: none
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+
+    - name: Boot the skeleton and send signed requests
+      run: runtimes/run.sh ${{ matrix.laravel }}
+
+  # Laravel 10 and 11 are not supported by this line, but a customer on one still runs
+  # `composer require proofage/laravel-client` and gets whatever Composer resolves: the 0.4.x line.
+  # That must keep signing with X-Timestamp, which new workspaces require from 2027-01-01.
+  # Fails if the resolved version does not (this is what 0.4.0 did).
+  legacy-guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    name: Guard Laravel ${{ matrix.laravel }} resolves a timestamped version
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - laravel: '10'
+            php-version: '8.1'
+          - laravel: '11'
+            php-version: '8.2'
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: shivammathur/setup-php@v2
+      with:
+        php-version: ${{ matrix.php-version }}
+        extensions: mbstring, intl, zip, gd
+        tools: composer
+        coverage: none
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+
+    - name: composer require in a fresh Laravel app, then send signed requests
+      env:
+        STAND_IN_IDEMPOTENCY: 'off' # the 0.4.x line sends no Idempotency-Key
+      run: runtimes/run.sh --packagist ${{ matrix.laravel }}

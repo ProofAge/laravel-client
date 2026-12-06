@@ -4,6 +4,10 @@
 
 - PHP 8.2 or higher
 - Laravel 12 or 13
+
+**Laravel 10 or 11?** This package no longer installs there (`composer require` resolves the old `0.4` line, which
+`0.4.1` keeps working with the API). Use [`proofage/php-sdk`](https://packagist.org/packages/proofage/php-sdk) directly:
+it has no framework dependency, and its README shows how to build a client from your config in a service provider.
 - Composer
 
 The package depends on `proofage/php-sdk`, the framework-neutral ProofAge client; Composer installs
