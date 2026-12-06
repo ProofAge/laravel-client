@@ -27,9 +27,9 @@ use ProofAge\Sdk\Resources\WebhookSubscriptionResource;
  * @method static Response makeStreamedRequest(string $method, string $endpoint, ?string $sink = null)
  * @method static ProofAgeClient pushMiddleware(callable $middleware, ?string $name = null)
  * @method static ProofAgeClient removeMiddleware(string $name)
- * @method static ProofAgeClient onRequest(callable $listener)
- * @method static ProofAgeClient onResponse(callable $listener)
- * @method static ProofAgeClient onError(callable $listener)
+ * @method static ProofAgeClient onRequest(callable $listener, ?string $name = null)
+ * @method static ProofAgeClient onResponse(callable $listener, ?string $name = null)
+ * @method static ProofAgeClient onError(callable $listener, ?string $name = null)
  * @method static HttpClient transport()
  *
  * @see ProofAgeClient

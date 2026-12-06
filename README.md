@@ -210,17 +210,19 @@ class AppServiceProvider extends ServiceProvider
 {
     public function boot(): void
     {
-        $client = $this->app->make(ProofAgeClient::class);
+        // afterResolving: the client is built (and the keys read) the first time something asks for it,
+        // not on every request or at `composer install` time, when the keys may not be set.
+        $this->app->afterResolving(ProofAgeClient::class, function (ProofAgeClient $client): void {
+            $client->pushMiddleware(fn (Request $request, callable $next): Response => $next(
+                $request->withHeader('X-Request-Id', (string) Str::uuid())
+            ), 'myapp.request-id');
 
-        $client->pushMiddleware(fn (Request $request, callable $next): Response => $next(
-            $request->withHeader('X-Request-Id', (string) Str::uuid())
-        ), 'request-id');
-
-        $client->onResponse(fn (ResponseEvent $e) => Log::info('proofage.response', [
-            'status' => $e->status(),
-            'attempt' => $e->attempt(),
-            'ms' => $e->durationMs(),
-        ]), 'response-log');
+            $client->onResponse(fn (ResponseEvent $e) => Log::info('proofage.response', [
+                'status' => $e->status(),
+                'attempt' => $e->attempt(),
+                'ms' => $e->durationMs(),
+            ]), 'myapp.response-log');
+        });
     }
 }
 ```
