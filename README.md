@@ -312,12 +312,16 @@ The middleware (`ProofAge\Laravel\Middleware\VerifyWebhookSignature`), in this o
    `MISSING_SIGNATURE`, `MISSING_TIMESTAMP`, `MISSING_AUTH_CLIENT`).
 2. Reads `api_key` and `secret_key` under its config prefix (`proofage` by default, or the one
    named as `proofage.verify_webhook:{prefix}`); either missing is a 418 `CONFIGURATION_ERROR`.
-3. Checks that `X-Auth-Client` equals the configured `api_key` (401 `INVALID_AUTH_CLIENT`).
-4. Rejects an `X-Timestamp` more than `webhook_tolerance` seconds (default 300) from now (401
+3. Refuses a body over `webhook_max_body_bytes` (default 1 MiB, `PROOFAGE_WEBHOOK_MAX_BODY_BYTES`)
+   before any hashing (413 `PAYLOAD_TOO_LARGE`); a declared `Content-Length` over the limit is
+   refused without reading the body.
+4. Checks that `X-Auth-Client` equals the configured `api_key` (401 `INVALID_AUTH_CLIENT`).
+5. Rejects an `X-Timestamp` more than `webhook_tolerance` seconds (default 300) from now (401
    `TIMESTAMP_TOO_OLD`).
-5. Computes `hex(hmac_sha256(X-Timestamp . '.' . rawBody, secret_key))` and compares it with
-   `X-HMAC-Signature` using `hash_equals()`; if that fails, it retries once over the body
-   re-encoded as ProofAge encodes JSON, for a proxy that re-serialised it (401 `INVALID_SIGNATURE`).
+6. Computes `hex(hmac_sha256(X-Timestamp . '.' . rawBody, secret_key))` and compares it with
+   `X-HMAC-Signature` using `hash_equals()`; if that fails and the body is at most 128 KiB, it
+   retries once over the body re-encoded as ProofAge encodes JSON, for a proxy that re-serialised
+   it (401 `INVALID_SIGNATURE`).
 
 ProofAge signs webhooks with the workspace's **active** secret key only (API calls accept any of
 its keys), so `secret_key` must be the active one.
@@ -418,6 +422,7 @@ When a custom config prefix is used, the following resolution rules apply:
 | `retry_delay` | Specified prefix, falls back to `proofage.retry_delay` |
 | `download_retry_attempts` | Specified prefix, falls back to `proofage.download_retry_attempts` |
 | `webhook_tolerance` | Specified prefix, falls back to `proofage.webhook_tolerance` (default: 300s) |
+| `webhook_max_body_bytes` | Specified prefix, falls back to `proofage.webhook_max_body_bytes` (default: 1 MiB) |
 
 Additional workspaces only need `api_key` and `secret_key`. If a workspace connects to a different ProofAge environment (e.g. staging), add `base_url` under the same prefix and it will take priority over the default.
 

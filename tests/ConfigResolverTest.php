@@ -84,4 +84,13 @@ class ConfigResolverTest extends TestCase
 
         $this->assertSame(300, $config['webhook_tolerance']);
     }
+
+    public function test_webhook_max_body_bytes_falls_back_to_the_default_config_then_1_mib(): void
+    {
+        config(['proofage.webhook_max_body_bytes' => 2048]);
+        $this->assertSame(2048, ConfigResolver::resolve('services.proofage_seller')['webhook_max_body_bytes']);
+
+        config(['proofage.webhook_max_body_bytes' => null]);
+        $this->assertSame(1024 * 1024, ConfigResolver::resolve()['webhook_max_body_bytes']);
+    }
 }

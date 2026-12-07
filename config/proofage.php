@@ -33,4 +33,9 @@ return [
     'download_retry_attempts' => (int) env('PROOFAGE_DOWNLOAD_RETRY_ATTEMPTS', 1),
 
     'webhook_tolerance' => (int) env('PROOFAGE_WEBHOOK_TOLERANCE', 300), // seconds
+
+    /*
+     * The webhook middleware refuses a larger body with 413 PAYLOAD_TOO_LARGE before any hashing.
+     */
+    'webhook_max_body_bytes' => (int) env('PROOFAGE_WEBHOOK_MAX_BODY_BYTES', 1024 * 1024),
 ];

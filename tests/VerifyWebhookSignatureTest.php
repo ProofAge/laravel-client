@@ -307,6 +307,62 @@ class VerifyWebhookSignatureTest extends TestCase
             ]);
     }
 
+    public function test_a_body_over_the_limit_is_refused_with_413(): void
+    {
+        config(['proofage.webhook_max_body_bytes' => 10]);
+
+        $timestamp = now()->timestamp;
+        $body = '{"test": true}';
+        $request = Request::create('/webhook', 'POST', [], [], [], [], $body);
+        $request->headers->set('X-HMAC-Signature', hash_hmac('sha256', $timestamp.'.'.$body, 'test-secret-key'));
+        $request->headers->set('X-Timestamp', (string) $timestamp);
+        $request->headers->set('X-Auth-Client', 'test-api-key');
+
+        try {
+            $this->middleware->handle($request, $this->passthrough());
+            $this->fail('Expected WebhookVerificationException');
+        } catch (WebhookVerificationException $e) {
+            $this->assertSame('PAYLOAD_TOO_LARGE', $e->errorCode);
+            $this->assertSame(413, $e->statusCode);
+        }
+    }
+
+    public function test_a_declared_content_length_over_the_limit_is_refused_before_the_body_is_read(): void
+    {
+        $timestamp = now()->timestamp;
+        $body = '{"test": true}';
+        $request = Request::create('/webhook', 'POST', [], [], [], ['CONTENT_LENGTH' => (string) (2 * 1024 * 1024)], $body);
+        $request->headers->set('X-HMAC-Signature', hash_hmac('sha256', $timestamp.'.'.$body, 'test-secret-key'));
+        $request->headers->set('X-Timestamp', (string) $timestamp);
+        $request->headers->set('X-Auth-Client', 'test-api-key');
+
+        $this->expectExceptionObject(new WebhookVerificationException('PAYLOAD_TOO_LARGE', 'The webhook body is too large', 413));
+
+        $this->middleware->handle($request, $this->passthrough());
+    }
+
+    public function test_the_default_limit_admits_a_real_delivery_and_answers_413_over_1_mib(): void
+    {
+        $this->app['router']->post('/test-webhook-size', fn () => response()->json(['success' => true]))
+            ->middleware('proofage.verify_webhook');
+        $timestamp = now()->timestamp;
+        $send = function (array $payload) use ($timestamp) {
+            $body = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+            return $this->call('POST', '/test-webhook-size', [], [], [], [
+                'CONTENT_TYPE' => 'application/json',
+                'HTTP_X_HMAC_SIGNATURE' => hash_hmac('sha256', $timestamp.'.'.$body, 'test-secret-key'),
+                'HTTP_X_TIMESTAMP' => (string) $timestamp,
+                'HTTP_X_AUTH_CLIENT' => 'test-api-key',
+            ], $body);
+        };
+
+        $send($this->proofAgeWebhookPayload())->assertOk();
+        $send(['note' => str_repeat('x', 1024 * 1024)])
+            ->assertStatus(413)
+            ->assertJson(['error' => ['code' => 'PAYLOAD_TOO_LARGE']]);
+    }
+
     protected function makeRequest(string $body = ''): Request
     {
         return Request::create('/webhook', 'POST', [], [], [], [], $body);

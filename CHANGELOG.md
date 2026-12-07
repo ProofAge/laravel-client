@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- The `proofage.verify_webhook` middleware refuses a body over `webhook_max_body_bytes` (default 1 MiB,
+  `PROOFAGE_WEBHOOK_MAX_BODY_BYTES`) with 413 `PAYLOAD_TOO_LARGE` before any hashing, and a declared `Content-Length`
+  over the limit without reading the body.
+- Requires `proofage/php-sdk` ^0.17.0, whose webhook verifier re-encodes the body's JSON only for bodies up to 128 KiB.
+
 ## 0.18.0 - 2026-12-06
 
 ### Changed

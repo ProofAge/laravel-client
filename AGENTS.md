@@ -65,20 +65,24 @@ block, `downloadMedia()` a PSR-7 stream.
   a wrapper passes `sdk_tokens` / `user_agent_prefix` to `new ProofAgeClient($config)` to go first.
 - **Multiple workspaces**: `app(ProofAgeClientFactory::class)->make('services.proofage_seller')`
   reads `api_key`/`secret_key` under that prefix; `base_url`, `version`, `timeout`,
-  `retry_attempts`, `retry_delay`, `download_retry_attempts`, `webhook_tolerance` fall back to
+  `retry_attempts`, `retry_delay`, `download_retry_attempts`, `webhook_tolerance`,
+  `webhook_max_body_bytes` fall back to
   `proofage.*` (`ProofAge\Laravel\Support\ConfigResolver`).
 - **Config keys / env**: `api_key` (`PROOFAGE_API_KEY`), `secret_key` (`PROOFAGE_SECRET_KEY`),
   `base_url` (`PROOFAGE_BASE_URL`, default `https://api.proofage.net`), `version`
   (`PROOFAGE_VERSION`, `v1`), `timeout` (`PROOFAGE_TIMEOUT`, 30), `retry_attempts`
   (`PROOFAGE_RETRY_ATTEMPTS`, 3), `retry_delay` (`PROOFAGE_RETRY_DELAY`, 1000 ms),
   `download_retry_attempts` (`PROOFAGE_DOWNLOAD_RETRY_ATTEMPTS`, 1), `webhook_tolerance`
-  (`PROOFAGE_WEBHOOK_TOLERANCE`, 300 s).
+  (`PROOFAGE_WEBHOOK_TOLERANCE`, 300 s), `webhook_max_body_bytes`
+  (`PROOFAGE_WEBHOOK_MAX_BODY_BYTES`, 1048576).
 - **Webhook middleware** alias `proofage.verify_webhook` (or `proofage.verify_webhook:{prefix}`):
   `ProofAge\Laravel\Middleware\VerifyWebhookSignature`. Reads `X-HMAC-Signature`, `X-Timestamp`,
   `X-Auth-Client`; throws `ProofAge\Laravel\Exceptions\WebhookVerificationException` with, in this
   order, `MISSING_SIGNATURE`, `MISSING_TIMESTAMP`, `MISSING_AUTH_CLIENT` (401),
-  `CONFIGURATION_ERROR` (418, keys missing under the prefix), then the SDK
-  `WebhookVerifier` sequence `INVALID_AUTH_CLIENT`, `TIMESTAMP_TOO_OLD`, `INVALID_SIGNATURE` (401).
+  `CONFIGURATION_ERROR` (418, keys missing under the prefix), `PAYLOAD_TOO_LARGE` (413, a body or
+  declared `Content-Length` over `webhook_max_body_bytes`, before any hashing), then the SDK
+  `WebhookVerifier` sequence `INVALID_AUTH_CLIENT`, `TIMESTAMP_TOO_OLD`, `INVALID_SIGNATURE` (401;
+  the JSON re-encoding fallback runs only for bodies up to 128 KiB).
   Unhandled, it renders `{ "error": { "code", "message" } }` with that status.
 - **Artisan** `proofage:verify-setup [--config=prefix]`: checks config, calls `GET /workspace`,
   checks that the workspace's `webhook_url` has a POST route protected by the middleware with the

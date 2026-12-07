@@ -14,7 +14,8 @@ use Symfony\Component\HttpFoundation\Response;
  * Rejects an inbound ProofAge webhook that is not signed with the workspace's keys.
  *
  * The check sequence and its codes (MISSING_SIGNATURE, MISSING_TIMESTAMP, MISSING_AUTH_CLIENT,
- * INVALID_AUTH_CLIENT, TIMESTAMP_TOO_OLD, INVALID_SIGNATURE) are the SDK's WebhookVerifier.
+ * INVALID_AUTH_CLIENT, TIMESTAMP_TOO_OLD, INVALID_SIGNATURE) are the SDK's WebhookVerifier. A body
+ * over `webhook_max_body_bytes` (default 1 MiB) is 413 PAYLOAD_TOO_LARGE, before any hashing.
  * What stays here is config resolution and its CONFIGURATION_ERROR, and the choice of
  * exception class: the SDK's is re-thrown as this package's subclass so Laravel's exception
  * handler renders it and pre-0.7 `catch` blocks keep matching.
@@ -46,13 +47,24 @@ class VerifyWebhookSignature
         $secretKey = $config['secret_key'];
         $apiKey = $config['api_key'];
         $tolerance = (int) ($config['webhook_tolerance'] ?? 300);
+        $maxBodyBytes = max(1, (int) $config['webhook_max_body_bytes']);
 
         if (! $secretKey || ! $apiKey) {
             throw new WebhookVerificationException('CONFIGURATION_ERROR', 'Middleware configuration is incomplete', 418);
         }
 
+        // A declared length over the limit is refused without reading the body; the SDK verifier
+        // checks the length of the body it is given.
+        $declaredLength = (string) $request->server('CONTENT_LENGTH', '');
+
+        // A length too long for an int is over any limit.
+        if (preg_match('/^[0-9]+$/', $declaredLength) === 1
+            && (strlen($declaredLength) > 18 || (int) $declaredLength > $maxBodyBytes)) {
+            throw new WebhookVerificationException('PAYLOAD_TOO_LARGE', 'The webhook body is too large', 413);
+        }
+
         try {
-            (new WebhookVerifier($apiKey, $secretKey, $tolerance))
+            (new WebhookVerifier($apiKey, $secretKey, $tolerance, $maxBodyBytes))
                 ->verify($signature, $timestamp, $authClient, (string) $request->getContent());
         } catch (SdkWebhookVerificationException $e) {
             throw new WebhookVerificationException($e->errorCode, $e->getMessage(), $e->statusCode);
