@@ -4,6 +4,12 @@ namespace ProofAge\Laravel\Services;
 
 class WebhookSignatureVerifier
 {
+    /**
+     * A body larger than this is checked against its raw bytes only, never re-encoded: the fallback
+     * decodes input that is not authenticated yet.
+     */
+    public const CANONICAL_FALLBACK_MAX_BYTES = 128 * 1024;
+
     public function __construct(
         protected string $secretKey,
         protected int $tolerance = 300,
@@ -15,6 +21,10 @@ class WebhookSignatureVerifier
 
         if (hash_equals($expected, $signature)) {
             return true;
+        }
+
+        if (strlen($payload) > self::CANONICAL_FALLBACK_MAX_BYTES) {
+            return false;
         }
 
         $canonicalPayload = $this->canonicalizeJsonPayload($payload);

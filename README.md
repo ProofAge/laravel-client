@@ -2,7 +2,8 @@
 
 > **Laravel 10 and 11.** This package's `0.4.x` line is the last one that installs on Laravel 10 and 11; it only receives
 > the fixes needed to keep working against the API (since 0.4.1: `X-Timestamp` signing, which a workspace can require
-> (`401 TIMESTAMP_REQUIRED` without it), and the `api.proofage.net` default). Newer releases need Laravel 12 or 13. For new work on Laravel
+> (`401 TIMESTAMP_REQUIRED` without it), and the `api.proofage.net` default; since 0.4.2: the webhook middleware answers
+> `413 PAYLOAD_TOO_LARGE` to a body over 1 MiB before checking its signature). Newer releases need Laravel 12 or 13. For new work on Laravel
 > 10 or 11, use [`proofage/php-sdk`](https://packagist.org/packages/proofage/php-sdk) directly: it has no framework dependency,
 > signs every request with a timestamp, sends an `Idempotency-Key` on creates and corrects clock skew.
 >
@@ -275,6 +276,7 @@ When a custom config prefix is used, the following resolution rules apply:
 | `retry_attempts` | Specified prefix, falls back to `proofage.retry_attempts` |
 | `retry_delay` | Specified prefix, falls back to `proofage.retry_delay` |
 | `webhook_tolerance` | Specified prefix, falls back to `proofage.webhook_tolerance` (default: 300s) |
+| `webhook_max_body_bytes` | Specified prefix, falls back to `proofage.webhook_max_body_bytes` (default: 1 MiB, `PROOFAGE_WEBHOOK_MAX_BODY_BYTES`) |
 
 Additional workspaces only need `api_key` and `secret_key`. If a workspace connects to a different ProofAge environment (e.g. staging), add `base_url` under the same prefix and it will take priority over the default.
 

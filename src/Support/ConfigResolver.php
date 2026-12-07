@@ -23,6 +23,7 @@ class ConfigResolver
             'retry_delay' => config("{$configPrefix}.retry_delay") ?? config('proofage.retry_delay'),
             'download_retry_attempts' => config("{$configPrefix}.download_retry_attempts") ?? config('proofage.download_retry_attempts') ?? 1,
             'webhook_tolerance' => config("{$configPrefix}.webhook_tolerance") ?? config('proofage.webhook_tolerance') ?? 300,
+            'webhook_max_body_bytes' => config("{$configPrefix}.webhook_max_body_bytes") ?? config('proofage.webhook_max_body_bytes') ?? 1024 * 1024,
         ];
     }
 }

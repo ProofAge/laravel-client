@@ -133,4 +133,25 @@ class WebhookSignatureVerifierTest extends PHPUnitTestCase
 
         $this->assertNotSame($sig1, $sig2);
     }
+
+    public function test_the_canonical_fallback_still_applies_to_a_small_body(): void
+    {
+        $verifier = new WebhookSignatureVerifier('test-secret-key');
+        $sent = '{"ip_timezone":"Europe\\/Berlin"}';
+        $timestamp = time();
+        $signature = hash_hmac('sha256', $timestamp.'.{"ip_timezone":"Europe/Berlin"}', 'test-secret-key');
+
+        $this->assertTrue($verifier->verify($sent, $timestamp, $signature));
+    }
+
+    public function test_a_body_over_128_kib_is_checked_against_its_raw_bytes_only(): void
+    {
+        $verifier = new WebhookSignatureVerifier('test-secret-key');
+        $sent = '{"ip_timezone":"Europe\\/Berlin","note":"'.str_repeat('x', 128 * 1024).'"}';
+        $signed = str_replace('\\/', '/', $sent);
+        $timestamp = time();
+
+        $this->assertFalse($verifier->verify($sent, $timestamp, hash_hmac('sha256', $timestamp.'.'.$signed, 'test-secret-key')));
+        $this->assertTrue($verifier->verify($sent, $timestamp, hash_hmac('sha256', $timestamp.'.'.$sent, 'test-secret-key')));
+    }
 }
