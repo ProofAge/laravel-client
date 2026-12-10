@@ -46,7 +46,8 @@ block, `downloadMedia()` a PSR-7 stream.
 - **Facade** `ProofAge\Laravel\Facades\ProofAge`: `workspace(): WorkspaceResource`,
   `verifications(?string $id = null): VerificationResource` (the `ProofAge\Laravel\Resources\*`
   subclasses of the SDK resources; `verifications()->list()` lists by status or `external_id`,
-  `verifications($id)->setTestOutcome()` works in test workspaces) and
+  `verifications($id)->setTestOutcome()` works in test workspaces and takes an optional `document`
+  array of values the test document carries, see the SDK's AGENTS.md) and
   `webhookSubscriptions(): \ProofAge\Sdk\Resources\WebhookSubscriptionResource` (`create()`,
   `list()`, `delete()`). `verifications()->create($data, $idempotencyKey = null)` and
   `webhookSubscriptions()->create($data, $idempotencyKey = null)` send an `Idempotency-Key` (the SDK
