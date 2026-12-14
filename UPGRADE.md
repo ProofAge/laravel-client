@@ -1,5 +1,41 @@
 # Upgrading
 
+## 0.20 to the next minor
+
+Nothing has to change: every `catch`, `instanceof`, `extends` and `new` on the old exception names, every
+resource method, config key, facade method and the middleware alias keep working. The client and the
+webhook middleware now throw the PHP SDK's own exception classes, and the three old Laravel names are
+aliases of them (`ProofAge\Laravel\Exceptions\ProofAgeException`, `AuthenticationException` and
+`ValidationException` are the same classes as `ProofAge\Sdk\Exceptions\*`). The package declares
+ProofAge SDK standard v1.
+
+What is different:
+
+- `get_class($e)`, `$e::class` and an error tracker's issue title show the SDK names. Compare with
+  `instanceof`, not with class-name strings.
+- A `catch (ProofAge\Laravel\Exceptions\ProofAgeException)` now also catches
+  `ProofAge\Sdk\Exceptions\TransportException` (a failure below HTTP), as the SDK base always did.
+- The SDK has one class per kind of error: `BadRequestException` (400), `PaymentRequiredException` (402),
+  `PermissionException` (403), `NotFoundException` (404), `ConflictException` (409), `RateLimitException`
+  (429, with `retryAfter`) and `ServerException` (5xx) join `AuthenticationException` (401) and
+  `ValidationException` (422). They have no Laravel names; catch the SDK's. A handler typed on the
+  old base still receives them.
+- A 429 whose `Retry-After` is at most `retry_after_cap` (60 seconds by default,
+  `PROOFAGE_RETRY_AFTER_CAP`) is waited out for exactly that long, where the client used to back off by `retry_delay` (one second by default). In a web request that holds a
+  PHP-FPM worker for that time, and a queue worker's default `--timeout=60` can kill a job that sleeps near
+  a minute: lower the cap or catch `RateLimitException` (README, "Rate limits and queues"). With an older
+  published `config/proofage.php` the default applies without you adding the key.
+- `webhookSubscriptions()->delete()` is not retried after a 5xx or a timeout.
+- The webhook middleware answers a correctly signed body that is not a ProofAge webhook (not a JSON object
+  with a `verification_id` and a `status`) with 400 `INVALID_PAYLOAD`. It used to let it through.
+- A webhook payload without `event` reads as `status.updated`.
+- The aliases are deprecated through 1.x and removed in 2.0. To migrate early, replace the old names with the
+  SDK's.
+
+New: the verified `WebhookDelivery` on the request, `retry_after_cap`, `VerificationReason`, the status
+helpers, `verifications()->iterate()`, `ProofAge\Sdk\Testing\SignedWebhook` and
+`ProofAge::STANDARD_VERSION`.
+
 ## 0.6 to 0.7
 
 0.7.0 rebuilds the package on [`proofage/php-sdk`](https://github.com/ProofAge/php-sdk). Composer
@@ -49,8 +85,10 @@ Laravel names for a specific status, or the SDK base for everything. `getErrors(
 `toArray()` behave identically on both sides; they come from a trait the SDK shares with this
 package.
 
-The four Laravel exception classes are `@deprecated` in 0.7.0 and removed in 1.0, when the SDK
-names become the only ones.
+The three Laravel exception classes that are aliases (`ProofAgeException`, `AuthenticationException`
+and `ValidationException`) are `@deprecated` in 0.7.0 and, since the next minor, are the SDK classes under
+a second name. They stay through 1.x and are removed in 2.0. `WebhookVerificationException` is not deprecated.
+(The text above describes 0.7 itself; see "0.20 to the next minor" for what changed.)
 
 ### Check: `makeRequest()` returns the SDK response
 
@@ -126,14 +164,13 @@ exception.
 } catch (\ProofAge\Sdk\Exceptions\TransportException $e) {
 ```
 
-### Deprecated: the four Laravel exception classes
+### Deprecated: the three Laravel exception classes
 
-`ProofAge\Laravel\Exceptions\ProofAgeException`, `AuthenticationException`, `ValidationException`
-and `WebhookVerificationException` are marked `@deprecated` in 0.7.0 and are removed in 1.0, when
-the SDK's own classes become what is thrown. They are still the classes thrown, and a `catch` on
-them keeps working for the whole 0.x line. When you next touch such a `catch`, the only SDK name
-that matches today is the base, `ProofAge\Sdk\Exceptions\ProofAgeException`; keep the Laravel name
-for a specific status until 1.0.
+`ProofAge\Laravel\Exceptions\ProofAgeException`, `AuthenticationException` and `ValidationException`
+are marked `@deprecated` in 0.7.0 and are deprecated through 1.x and removed in 2.0. In 0.7 they were
+the classes thrown and the SDK's own did not match inside a Laravel application; the next minor made them aliases
+of the SDK classes, so a `catch` on either name matches (see "0.20 to the next minor"). When you next
+touch such a `catch`, use the SDK's name.
 
 ### Behaviour changes inherited from the SDK
 

@@ -1,5 +1,9 @@
 # Working in this repo
 
+Implements ProofAge SDK standard v1 ([the standard](https://github.com/ProofAge/sdk-standard/tree/v1)). This package is a
+wrapper over `proofage/php-sdk`: no fixtures, no spec, no generated types; it re-exports the SDK's and `tests/StandardTest.php`
+checks that the SDK it requires declares the same version.
+
 ## Releasing
 
 **Take the next version from Packagist, never from `git tag`.**
@@ -34,7 +38,10 @@ Since 0.7.0 the resources, enums, exceptions, signing and the bundled OpenAPI sp
 and `.ai/guidelines/api-changes.md` in the app repo has the full checklist), and so does the contract
 workflow: `composer run sync-spec` and `tests/ApiContractTest.php` are run there, and the
 `@param`/`@return` shapes are on `ProofAge\Sdk\Resources\*`. The classes under `src/Resources/`
-and `src/Exceptions/` here are empty subclasses kept for backwards compatibility; a new resource
+are empty subclasses kept for backwards compatibility, and `src/Exceptions/` holds `aliases.php` (the three old names as
+`class_alias` of the SDK's classes, loaded by composer `autoload.files` because `catch` never autoloads) and `if (false)`
+stubs for PHPStan and IDEs; only `WebhookVerificationException` is a real class (it has `render()`). A new SDK exception class
+needs a trigger in `tests/SdkCatchContractTest.php`, which fails until it has one; a new resource
 method needs no change in this package beyond the SDK version constraint and, if the facade
 gains a method, its docblock.
 

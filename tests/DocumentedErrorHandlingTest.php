@@ -4,20 +4,18 @@ namespace ProofAge\Laravel\Tests;
 
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
-use ProofAge\Laravel\Exceptions\AuthenticationException;
-use ProofAge\Laravel\Exceptions\ValidationException;
 use ProofAge\Laravel\ProofAgeClient;
+use ProofAge\Sdk\Exceptions\AuthenticationException;
+use ProofAge\Sdk\Exceptions\ValidationException;
 
 /*
  * The `catch` chains this package prints are executed, not copied. Each test reads the
  * imports and the `catch (...)` order out of the document itself, throws a real 401, 422
  * and 500 through the client, and checks which handler PHP's first-match rule would run.
  *
- * Why: the Laravel 401/422 classes descend from the Laravel base, not from the SDK's own
- * AuthenticationException / ValidationException, so a document that tells a Laravel user to
- * `catch (\ProofAge\Sdk\Exceptions\ValidationException $e)` sends every 422 to the
- * catch-all — a 500 where the reader expected a 422 with getErrors(). That is the defect
- * the exception hierarchy was built to prevent; the docs must not reintroduce it.
+ * Why: a document whose catch-all comes before its 401 or 422 handler sends every 422 to the
+ * catch-all — a 500 where the reader expected a 422 with getErrors(). The documents name the
+ * SDK's classes, which are what the client throws; the old Laravel names are aliases of them.
  */
 class DocumentedErrorHandlingTest extends TestCase
 {

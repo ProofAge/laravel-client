@@ -1,5 +1,7 @@
 # ProofAge Laravel Client — contract for agents
 
+Implements ProofAge SDK standard v1 ([the standard](https://github.com/ProofAge/sdk-standard/tree/v1), also `ProofAge\Laravel\Facades\ProofAge::STANDARD_VERSION`). This package is a wrapper over `proofage/php-sdk`: it carries no fixtures of its own, re-exports the SDK's types and helpers, and requires an SDK that declares the same standard. The conformance fixtures run in the SDK.
+
 This package is the Laravel integration layer over `proofage/php-sdk`. **The API contract lives in
 the SDK**: every endpoint with its request and response shape, the HMAC canonical forms, the enums,
 and the outbound webhook body are in `vendor/proofage/php-sdk/AGENTS.md`, with the machine-readable
@@ -34,9 +36,23 @@ block, `downloadMedia()` a PSR-7 stream.
   `event` first: `status.updated` (or absent, a retry of an older delivery) is a status change;
   `data.updated` is a tenant's correction of document fields, with the current unchanged `status`, the
   corrected `document` and `changed_fields` (names only) — not a decision, so do not run the status
-  handling on it. There is no `event_type`. `X-ProofAge-Webhook-Delivery-Id` is stable across retries of a delivery. The route
+  handling on it. There is no `event_type`. The route
   needs no CSRF check: put it in `routes/api.php`, or exclude it in `validateCsrfTokens(except:)`.
-  Webhooks are signed with the workspace's **active** secret key only.
+  Webhooks are signed with the workspace's **active** secret key only. Behind `proofage.verify_webhook`
+  the route reads the verified, typed event from the request:
+  `$request->attributes->get(\ProofAge\Laravel\Middleware\VerifyWebhookSignature::DELIVERY)` is a
+  `ProofAge\Sdk\Webhooks\WebhookDelivery` (`verificationId`, `event`, `status`, `reason`, `deliveryId`,
+  `payload`, `eventCase()`, `statusCase()`, `reasonCase()`, `isDecision()`). A payload without `event` reads
+  as `status.updated`; dispatch on `isDecision()` first, because `data.updated` is a document correction, not
+  a decision.
+
+<!-- sdk-standard:webhooks -->
+The signature proves the request came from ProofAge and was not altered. The timestamp window (5 minutes by default) means a captured request cannot be sent again after it. Never skip the check.
+
+Inside the window a captured request still verifies. Two things close that gap: apply status changes idempotently (a status you already hold changes nothing), and, if you want the gap closed completely, remember the signatures you accepted for the length of the window and refuse a repeat.
+
+ProofAge retries a delivery your endpoint did not accept, and signs every retry again with a new timestamp, so a retry carries a different signature. The delivery ID stays the same across automatic retries (a manual resend gets a new one): de-duplicate ProofAge's retries on it. It is not covered by the signature, so it is no defence against a replay.
+<!-- /sdk-standard:webhooks -->
 
 ## What this package adds
 
@@ -66,13 +82,17 @@ block, `downloadMedia()` a PSR-7 stream.
   a wrapper passes `sdk_tokens` / `user_agent_prefix` to `new ProofAgeClient($config)` to go first.
 - **Multiple workspaces**: `app(ProofAgeClientFactory::class)->make('services.proofage_seller')`
   reads `api_key`/`secret_key` under that prefix; `base_url`, `version`, `timeout`,
-  `retry_attempts`, `retry_delay`, `download_retry_attempts`, `webhook_tolerance`,
+  `retry_attempts`, `retry_delay`, `retry_after_cap`, `download_retry_attempts`, `webhook_tolerance`,
   `webhook_max_body_bytes` fall back to
   `proofage.*` (`ProofAge\Laravel\Support\ConfigResolver`).
 - **Config keys / env**: `api_key` (`PROOFAGE_API_KEY`), `secret_key` (`PROOFAGE_SECRET_KEY`),
   `base_url` (`PROOFAGE_BASE_URL`, default `https://api.proofage.net`), `version`
   (`PROOFAGE_VERSION`, `v1`), `timeout` (`PROOFAGE_TIMEOUT`, 30), `retry_attempts`
   (`PROOFAGE_RETRY_ATTEMPTS`, 3), `retry_delay` (`PROOFAGE_RETRY_DELAY`, 1000 ms),
+  `retry_after_cap` (`PROOFAGE_RETRY_AFTER_CAP`, 60 s: a 429 whose `Retry-After` is within it is waited out
+  through `Illuminate\Support\Sleep`, above it `RateLimitException` is raised at once with the wait in
+  `retryAfter`; `0` never waits; a queue worker's default `--timeout=60` can kill a job that sleeps near a minute, so
+  lower the cap there or catch `RateLimitException` and `release($e->retryAfter ?? 60)`),
   `download_retry_attempts` (`PROOFAGE_DOWNLOAD_RETRY_ATTEMPTS`, 1), `webhook_tolerance`
   (`PROOFAGE_WEBHOOK_TOLERANCE`, 300 s), `webhook_max_body_bytes`
   (`PROOFAGE_WEBHOOK_MAX_BODY_BYTES`, 1048576).
@@ -83,26 +103,59 @@ block, `downloadMedia()` a PSR-7 stream.
   `CONFIGURATION_ERROR` (418, keys missing under the prefix), `PAYLOAD_TOO_LARGE` (413, a body or
   declared `Content-Length` over `webhook_max_body_bytes`, before any hashing), then the SDK
   `WebhookVerifier` sequence `INVALID_AUTH_CLIENT`, `TIMESTAMP_TOO_OLD`, `INVALID_SIGNATURE` (401;
-  the JSON re-encoding fallback runs only for bodies up to 128 KiB).
-  Unhandled, it renders `{ "error": { "code", "message" } }` with that status.
+  the JSON re-encoding fallback runs only for bodies up to 128 KiB), and `INVALID_PAYLOAD` (400: signed,
+  but not a ProofAge webhook). Unhandled, it renders `{ "error": { "code", "message" } }` with that
+  status. On success it stores the `WebhookDelivery` in the request attributes under
+  `VerifyWebhookSignature::DELIVERY` (`'proofage.webhook'`); on a route without the middleware that
+  attribute is null.
 - **Artisan** `proofage:verify-setup [--config=prefix]`: checks config, calls `GET /workspace`,
   checks that the workspace's `webhook_url` has a POST route protected by the middleware with the
   matching prefix. Exit 0 on success (warns when webhooks are not configured), 1 on failure.
-- **Exceptions** thrown by the client: `ProofAge\Laravel\Exceptions\AuthenticationException` (401),
-  `ValidationException` (422, `getErrors()`), `ProofAgeException` (other statuses, configuration);
-  by the middleware: `WebhookVerificationException`. All four descend from the Laravel
-  `ProofAgeException`, which descends from `ProofAge\Sdk\Exceptions\ProofAgeException` — the
-  catch-all, and the only one that also catches `ProofAge\Sdk\Exceptions\TransportException`
-  (network failures). None of them is an instance of the SDK's own `AuthenticationException`,
-  `ValidationException` or `WebhookVerificationException`, so a `catch` on those three SDK names
-  never matches inside a Laravel application: catch the Laravel name for a specific status, or the
-  SDK base for everything. The four Laravel classes are deprecated names, removed in 1.0.
+- **Exceptions**: the client and the middleware throw the SDK's own classes from
+  `ProofAge\Sdk\Exceptions` (the table below; `catch` those names). The three pre-0.7 names
+  `ProofAge\Laravel\Exceptions\ProofAgeException`, `AuthenticationException` and `ValidationException`
+  are aliases of the SDK classes of the same name, registered when the autoloader loads
+  (`src/Exceptions/aliases.php`), so every `catch`, `instanceof`, `extends` and `new` on them still works;
+  they are deprecated through 1.x and removed in 2.0. `ProofAge\Laravel\Exceptions\WebhookVerificationException`
+  is a real class, not deprecated: the SDK's, plus the `render()` Laravel's handler calls. Because the
+  objects are the SDK's, `get_class()` and an error tracker's issue title show the SDK names (compare with
+  `instanceof`), and a `catch` on the old base now also catches `TransportException`.
+
+<!-- sdk-standard:errors -->
+| Kind | When | Carries |
+| --- | --- | --- |
+| bad request | 400 | error code |
+| authentication | 401 | error code |
+| payment required | 402 | error code |
+| permission | 403 | error code |
+| not found | 404 | error code |
+| conflict | 409 | error code |
+| validation | 422 | field errors, and the error code when the body has one |
+| rate limit | 429 | the wait from `Retry-After`, in seconds, or nothing when the API sent none; the error code when the body has one |
+| server | 5xx | status, and the error code when the body has one |
+| network / timeout | no HTTP response | the underlying error as its cause |
+| webhook verification | rejected webhook | reason code |
+
+Every kind, the webhook verification error included, descends from the SDK's one base error, so catching the base catches them all. A failure below HTTP is always wrapped in the network kind, with the original error kept as its cause.
+
+The error code is the API's machine-readable `code`, for example `INVALID_SIGNATURE`. The API adds codes without an SDK release: branch on the ones you know and handle the rest by kind.
+
+A 429 whose `Retry-After` is at most the cap (60 seconds by default, set in the client options) is waited out and retried by the SDK. Above the cap the rate-limit error is raised at once, carrying the wait. In code that serves a request, or in a job with a short timeout, lower the cap or catch the rate-limit error and use its wait.
+<!-- /sdk-standard:errors -->
+
 - **Dump redaction**: `ProofAge\Laravel\Support\DumpCasters` registers VarDumper casters when the
   autoloader loads (composer `files`), so `dd()` / `dump()` of the client, an SDK `Request`, a body
   part, a webhook verifier, or an exception carrying any of them show the SDK's `__debugInfo()`
   view: secret key `[redacted]`, API key and signature masked, bodies as size and sha256.
-- **Enums**: `ProofAge\Sdk\Enums\VerificationStatus`, `WebhookReason`, `BlockFaceReasonCode`.
-  There is no `ProofAge\Laravel\Enums\*` since 0.7.0.
+- **Enums**: `ProofAge\Sdk\Enums\VerificationStatus` (`isFinal()`, `isApproved()`, `needsResubmission()`,
+  `filterable()`, `subscribable()`), `VerificationReason` (`outcome()`, `scope()`; look up with `tryFrom()`),
+  `BlockFaceReasonCode`, `ErasureReasonCode`; `WebhookReason` is deprecated in the SDK. There is no
+  `ProofAge\Laravel\Enums\*` since 0.7.0.
+- **Pagination**: `ProofAge::verifications()->iterate($query)` is a generator over every verification, page
+  after page; `LazyCollection::make(fn () => ProofAge::verifications()->iterate($query))` makes it a collection.
+- **Testing a webhook handler**: `ProofAge\Sdk\Testing\SignedWebhook::make($payload, $apiKey, $secretKey)` gives
+  the signed `->body` and `->headers`; send them with `$this->call('POST', $uri, [], [], [], $this->transformHeadersToServerVars($webhook->headers), $webhook->body)`
+  (`postJson()` would re-encode the body and break the signature).
 
 ## Keeping this in sync
 

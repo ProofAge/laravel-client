@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The client and the `proofage.verify_webhook` middleware throw the PHP SDK's exception classes. The three old names
+  (`ProofAge\Laravel\Exceptions\ProofAgeException`, `AuthenticationException`, `ValidationException`) are aliases of the SDK
+  classes, registered when the autoloader loads, so every `catch`, `instanceof`, `extends` and `new` on them still works.
+  `WebhookVerificationException` stays a real class (the SDK's plus `render()`).
+- `get_class()`, `$e::class` and Sentry issue titles show the SDK names. `catch (ProofAge\Laravel\Exceptions\ProofAgeException)` now also
+  catches `TransportException`.
+- A 429 is waited out for its `Retry-After` up to `retry_after_cap` (60 seconds by default), where it used to wait `retry_delay`.
+  Above the cap, or with `0`, `RateLimitException` is raised at once with the wait in `retryAfter`.
+- `webhookSubscriptions()->delete()` is not retried after a 5xx or a timeout.
+- The middleware answers a correctly signed body that is not a ProofAge webhook with 400 `INVALID_PAYLOAD`; a payload without
+  `event` reads as `status.updated`.
+- The deprecated exception names are removed in 2.0, not 1.0.
+
+### Added
+
+- The seven new kinds of error arrive from the SDK without Laravel names: `BadRequestException`, `PaymentRequiredException`,
+  `PermissionException`, `NotFoundException`, `ConflictException`, `RateLimitException` and `ServerException`.
+- The middleware stores the typed `ProofAge\Sdk\Webhooks\WebhookDelivery` in the request attributes under
+  `VerifyWebhookSignature::DELIVERY`.
+- Config key `retry_after_cap` (`PROOFAGE_RETRY_AFTER_CAP`, default 60), also resolved per workspace prefix.
+- From the SDK: `VerificationReason`, the status helpers, `verifications()->iterate()` and `ProofAge\Sdk\Testing\SignedWebhook`.
+- `ProofAge::STANDARD_VERSION`; the package declares ProofAge SDK standard v1.
+
 ## 0.20.0 - 2026-12-11
 
 ### Added
@@ -347,6 +374,7 @@ the webhook verifier are the SDK's. See `UPGRADE.md` for what a consumer has to 
 - `ProofAge\Laravel\Exceptions\ProofAgeException`, `AuthenticationException`, `ValidationException`
   and `WebhookVerificationException` as names to catch. They are still what the client and the
   middleware throw, and are removed in 1.0, when the SDK's own classes become what is thrown.
+  (Changed later: they stay through 1.x and are removed in 2.0.)
   Until then, catch the Laravel name for a specific status, or `ProofAge\Sdk\Exceptions\ProofAgeException`
   for everything; the SDK's 401, 422 and webhook classes do not match inside a Laravel application.
 
