@@ -9,6 +9,8 @@ use ProofAge\Laravel\Exceptions\AuthenticationException;
 use ProofAge\Laravel\Exceptions\ProofAgeException;
 use ProofAge\Laravel\Exceptions\ValidationException;
 use ProofAge\Laravel\ProofAgeClient;
+use ProofAge\Laravel\ProofAgeClientFactory;
+use ProofAge\Sdk\Exceptions\RateLimitException;
 use ProofAge\Sdk\Testing\FakeHttpClient;
 
 class ProofAgeClientTest extends TestCase
@@ -238,5 +240,69 @@ class ProofAgeClientTest extends TestCase
         $elapsedMs = (hrtime(true) - $started) / 1e6;
 
         $this->assertLessThan(700, $elapsedMs, sprintf('Two 700 ms retry waits under Sleep::fake() took %.0f ms: the client slept for real.', $elapsedMs));
+    }
+
+    public function test_a_rate_limit_within_the_default_cap_is_waited_out_through_sleep(): void
+    {
+        Sleep::fake();
+        Http::fake([
+            'api.test.com/*' => Http::sequence()
+                ->push(['error' => ['message' => 'slow down']], 429, ['Retry-After' => '7'])
+                ->push(['id' => 'ws_1'], 200),
+        ]);
+
+        // Through the factory, as the facade builds it: the default config carries the cap of 60.
+        $response = $this->app->make(ProofAgeClientFactory::class)->make()->makeRequest('GET', 'workspace');
+
+        $this->assertSame(['id' => 'ws_1'], $response->json());
+        Sleep::assertSequence([Sleep::usleep(7_000_000)]);
+    }
+
+    public function test_a_rate_limit_above_the_cap_is_raised_at_once(): void
+    {
+        Sleep::fake();
+        Http::fake(['api.test.com/*' => Http::response(['error' => ['message' => 'slow down']], 429, ['Retry-After' => '61'])]);
+
+        try {
+            $this->app->make(ProofAgeClientFactory::class)->make()->workspace()->get();
+            $this->fail('Expected a RateLimitException.');
+        } catch (RateLimitException $e) {
+            $this->assertSame(61, $e->retryAfter);
+        }
+
+        Sleep::assertNeverSlept();
+    }
+
+    public function test_a_zero_cap_raises_the_rate_limit_error_with_its_wait(): void
+    {
+        Sleep::fake();
+        config(['proofage.retry_after_cap' => 0]);
+        Http::fake(['api.test.com/*' => Http::response(['error' => ['message' => 'slow down']], 429, ['Retry-After' => '7'])]);
+
+        try {
+            $this->app->make(ProofAgeClientFactory::class)->make()->workspace()->get();
+            $this->fail('Expected a RateLimitException.');
+        } catch (RateLimitException $e) {
+            $this->assertSame(7, $e->retryAfter);
+        }
+
+        Sleep::assertNeverSlept();
+    }
+
+    public function test_a_rate_limit_without_retry_after_has_a_null_wait(): void
+    {
+        Sleep::fake();
+        $client = $this->makeFakedClient(
+            ['api.test.com/*' => Http::response(['error' => ['code' => 'REAUTH_RATE_LIMITED', 'message' => 'too many']], 429)],
+        );
+
+        try {
+            $client->workspace()->get();
+            $this->fail('Expected a RateLimitException.');
+        } catch (RateLimitException $e) {
+            $this->assertNull($e->retryAfter);
+        }
+
+        Sleep::assertNeverSlept();
     }
 }

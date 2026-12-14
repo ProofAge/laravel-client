@@ -26,6 +26,14 @@ return [
     'retry_delay' => (int) env('PROOFAGE_RETRY_DELAY', 1000), // milliseconds
 
     /*
+     * The longest Retry-After, in seconds, that a 429 is waited out for. Within it the client sleeps
+     * and tries again; above it, or with 0, it raises ProofAge\Sdk\Exceptions\RateLimitException at
+     * once with the wait in `retryAfter`. A queue worker's default `--timeout=60` can kill a job that
+     * sleeps close to a minute: see "Rate limits and queues" in the README.
+     */
+    'retry_after_cap' => (int) env('PROOFAGE_RETRY_AFTER_CAP', 60),
+
+    /*
      * Attempts for media downloads, which run from a queue whose backoff owns
      * the wait. 1 means no in-process retry. Raising it retries connection
      * failures only; an HTTP status, 429 included, is never retried here.

@@ -93,4 +93,18 @@ class ConfigResolverTest extends TestCase
         config(['proofage.webhook_max_body_bytes' => null]);
         $this->assertSame(1024 * 1024, ConfigResolver::resolve()['webhook_max_body_bytes']);
     }
+
+    public function test_retry_after_cap_falls_back_to_the_default_workspace_and_then_to_60(): void
+    {
+        config(['proofage.retry_after_cap' => 5]);
+        $this->assertSame(5, ConfigResolver::resolve('services.proofage_seller')['retry_after_cap']);
+
+        config(['services.proofage_seller.retry_after_cap' => 0]);
+        $this->assertSame(0, ConfigResolver::resolve('services.proofage_seller')['retry_after_cap'], 'A workspace may set 0 to never wait.');
+
+        // An application with a config file published before this key existed has neither.
+        config(['proofage.retry_after_cap' => null, 'services.proofage_seller.retry_after_cap' => null]);
+        $this->assertSame(60, ConfigResolver::resolve()['retry_after_cap']);
+        $this->assertSame(60, ConfigResolver::resolve('services.proofage_seller')['retry_after_cap']);
+    }
 }
