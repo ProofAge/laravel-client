@@ -1,0 +1,35 @@
+name: Drift
+
+# Weekly: does this package still match the newest PHP SDK and the newest ProofAge SDK standard?
+# The repository is public, so the run is not billed.
+on:
+  schedule:
+    - cron: '37 5 * * 1'
+  workflow_dispatch:
+
+jobs:
+  drift:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, zip
+          coverage: none
+
+      - name: Install the newest dependencies the constraints allow
+        run: composer update --no-progress --prefer-dist --no-interaction
+
+      - name: Declaration and catch contract
+        run: vendor/bin/phpunit --no-coverage tests/StandardTest.php tests/SdkCatchContractTest.php
+
+      - name: Newest SDK and newest standard
+        run: composer run check-drift
