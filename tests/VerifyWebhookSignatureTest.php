@@ -5,6 +5,7 @@ namespace ProofAge\Laravel\Tests;
 use Illuminate\Http\Request;
 use ProofAge\Laravel\Exceptions\WebhookVerificationException;
 use ProofAge\Laravel\Middleware\VerifyWebhookSignature;
+use ProofAge\Sdk\Testing\SignedWebhook;
 
 class VerifyWebhookSignatureTest extends TestCase
 {
@@ -120,7 +121,7 @@ class VerifyWebhookSignatureTest extends TestCase
     {
         $secret = 'test-secret-key';
         $timestamp = now()->timestamp;
-        $body = '{"test": "data"}';
+        $body = '{"verification_id": "ver_123", "status": "approved"}';
         $signature = hash_hmac('sha256', $timestamp.'.'.$body, $secret);
 
         $request = $this->makeRequest(body: $body);
@@ -152,21 +153,21 @@ class VerifyWebhookSignatureTest extends TestCase
         $this->assertEquals(200, $response->getStatusCode());
     }
 
-    public function test_valid_signature_with_empty_body(): void
+    public function test_a_correctly_signed_empty_body_is_not_a_proofage_webhook(): void
     {
-        $secret = 'test-secret-key';
         $timestamp = now()->timestamp;
-        $body = '';
-        $signature = hash_hmac('sha256', $timestamp.'.'.$body, $secret);
+        $signature = hash_hmac('sha256', $timestamp.'.', 'test-secret-key');
 
-        $request = $this->makeRequest(body: $body);
+        $request = $this->makeRequest(body: '');
         $request->headers->set('X-HMAC-Signature', $signature);
         $request->headers->set('X-Timestamp', (string) $timestamp);
         $request->headers->set('X-Auth-Client', 'test-api-key');
 
-        $response = $this->middleware->handle($request, $this->passthrough());
+        $this->expectExceptionObject(
+            new WebhookVerificationException('INVALID_PAYLOAD', 'The webhook body is not a ProofAge webhook', 400)
+        );
 
-        $this->assertEquals(200, $response->getStatusCode());
+        $this->middleware->handle($request, $this->passthrough());
     }
 
     public function test_config_prefix_reads_custom_config(): void
@@ -180,7 +181,7 @@ class VerifyWebhookSignatureTest extends TestCase
         ]);
 
         $timestamp = now()->timestamp;
-        $body = '{"verification_id": "ver_123"}';
+        $body = '{"verification_id": "ver_123", "status": "approved"}';
         $signature = hash_hmac('sha256', $timestamp.'.'.$body, $sellerSecret);
 
         $request = $this->makeRequest(body: $body);
@@ -361,6 +362,80 @@ class VerifyWebhookSignatureTest extends TestCase
         $send(['note' => str_repeat('x', 1024 * 1024)])
             ->assertStatus(413)
             ->assertJson(['error' => ['code' => 'PAYLOAD_TOO_LARGE']]);
+    }
+
+    public function test_the_verified_delivery_is_on_the_request(): void
+    {
+        $this->app['router']->post('/delivery', function (Request $request) {
+            $delivery = $request->attributes->get(VerifyWebhookSignature::DELIVERY);
+
+            return response()->json([
+                'delivery_id' => $delivery->deliveryId,
+                'status' => $delivery->status,
+                'approved' => $delivery->statusCase()?->isApproved(),
+                'decision' => $delivery->isDecision(),
+            ]);
+        })->middleware('proofage.verify_webhook');
+
+        $webhook = SignedWebhook::make($this->proofAgeWebhookPayload(), 'test-api-key', 'test-secret-key', deliveryId: 'd-1');
+
+        $this->call('POST', '/delivery', [], [], [], $this->transformHeadersToServerVars($webhook->headers), $webhook->body)
+            ->assertOk()
+            ->assertExactJson(['delivery_id' => 'd-1', 'status' => 'approved', 'approved' => true, 'decision' => true]);
+    }
+
+    public function test_a_signed_body_that_is_not_a_proofage_webhook_is_a_400(): void
+    {
+        $this->app['router']->post('/delivery', fn () => response()->json(['reached' => true]))->middleware('proofage.verify_webhook');
+
+        $webhook = SignedWebhook::make(['not' => 'a webhook'], 'test-api-key', 'test-secret-key');
+
+        $this->call('POST', '/delivery', [], [], [], $this->transformHeadersToServerVars($webhook->headers), $webhook->body)
+            ->assertStatus(400)
+            ->assertExactJson(['error' => ['code' => 'INVALID_PAYLOAD', 'message' => 'The webhook body is not a ProofAge webhook']]);
+    }
+
+    public function test_a_route_without_the_middleware_has_no_delivery(): void
+    {
+        $this->app['router']->post('/plain', fn (Request $request) => response()->json([
+            'delivery' => $request->attributes->get(VerifyWebhookSignature::DELIVERY),
+        ]));
+
+        $this->postJson('/plain', ['a' => 1])->assertOk()->assertExactJson(['delivery' => null]);
+    }
+
+    public function test_the_check_order_is_unchanged(): void
+    {
+        // Header presence, then configuration, then the size limit, then the SDK's own sequence.
+        config(['proofage.secret_key' => null]);
+        $request = $this->makeRequest(body: '{}');
+        $this->assertSame('MISSING_SIGNATURE', $this->failureCode($request));
+
+        $request->headers->set('X-HMAC-Signature', 'x');
+        $this->assertSame('MISSING_TIMESTAMP', $this->failureCode($request));
+
+        $request->headers->set('X-Timestamp', (string) now()->timestamp);
+        $this->assertSame('MISSING_AUTH_CLIENT', $this->failureCode($request));
+
+        $request->headers->set('X-Auth-Client', 'test-api-key');
+        $this->assertSame('CONFIGURATION_ERROR', $this->failureCode($request));
+
+        config(['proofage.secret_key' => 'test-secret-key', 'proofage.webhook_max_body_bytes' => 1]);
+        $this->assertSame('PAYLOAD_TOO_LARGE', $this->failureCode($request), 'The size limit comes before any hashing.');
+
+        config(['proofage.webhook_max_body_bytes' => 1024]);
+        $this->assertSame('INVALID_SIGNATURE', $this->failureCode($request));
+    }
+
+    private function failureCode(Request $request): string
+    {
+        try {
+            $this->middleware->handle($request, $this->passthrough());
+        } catch (WebhookVerificationException $e) {
+            return $e->errorCode;
+        }
+
+        $this->fail('Expected a WebhookVerificationException.');
     }
 
     protected function makeRequest(string $body = ''): Request

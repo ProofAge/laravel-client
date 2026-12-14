@@ -14,7 +14,9 @@ use Symfony\Component\HttpFoundation\Response;
  * Rejects an inbound ProofAge webhook that is not signed with the workspace's keys.
  *
  * The check sequence and its codes (MISSING_SIGNATURE, MISSING_TIMESTAMP, MISSING_AUTH_CLIENT,
- * INVALID_AUTH_CLIENT, TIMESTAMP_TOO_OLD, INVALID_SIGNATURE) are the SDK's WebhookVerifier. A body
+ * INVALID_AUTH_CLIENT, TIMESTAMP_TOO_OLD, INVALID_SIGNATURE) are the SDK's WebhookVerifier, and so is
+ * the last step: a correctly signed body that is not a ProofAge webhook is 400 INVALID_PAYLOAD, and
+ * a good one reaches the route as a typed WebhookDelivery in the request attributes. A body
  * over `webhook_max_body_bytes` (default 1 MiB) is 413 PAYLOAD_TOO_LARGE, before any hashing.
  * What stays here is config resolution and its CONFIGURATION_ERROR, and the choice of
  * exception class: the SDK's is re-thrown as this package's subclass so Laravel's exception
@@ -22,6 +24,12 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class VerifyWebhookSignature
 {
+    /**
+     * The request attribute that holds the verified ProofAge\Sdk\Webhooks\WebhookDelivery:
+     * `$request->attributes->get(VerifyWebhookSignature::DELIVERY)`. Null on a route without this middleware.
+     */
+    public const DELIVERY = 'proofage.webhook';
+
     public function handle(Request $request, Closure $next, string $configPrefix = 'proofage'): Response
     {
         $signature = $request->header('X-HMAC-Signature');
@@ -64,11 +72,13 @@ class VerifyWebhookSignature
         }
 
         try {
-            (new WebhookVerifier($apiKey, $secretKey, $tolerance, $maxBodyBytes))
-                ->verify($signature, $timestamp, $authClient, (string) $request->getContent());
+            $delivery = (new WebhookVerifier($apiKey, $secretKey, $tolerance, $maxBodyBytes))
+                ->parse($request->headers->all(), (string) $request->getContent());
         } catch (SdkWebhookVerificationException $e) {
             throw new WebhookVerificationException($e->errorCode, $e->getMessage(), $e->statusCode);
         }
+
+        $request->attributes->set(self::DELIVERY, $delivery);
 
         return $next($request);
     }

@@ -8,8 +8,9 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use ProofAge\Laravel\Middleware\VerifyWebhookSignature;
 use ProofAge\Sdk\Enums\VerificationStatus;
-use ProofAge\Sdk\Enums\WebhookReason;
+use ProofAge\Sdk\Webhooks\WebhookDelivery;
 
 /**
  * Receives ProofAge's decision webhook.
@@ -41,23 +42,32 @@ use ProofAge\Sdk\Enums\WebhookReason;
  * same body, with the CURRENT status (unchanged), the corrected "document" and "changed_fields":
  * ["date_of_birth"] (names only). Read `event` before `status`.
  *
+ * The middleware has already verified the signature and parsed the body: the route reads the typed
+ * delivery from the request. `$delivery->payload` is the decoded body, `$delivery->status` and
+ * `$delivery->reason` are its strings, and `statusCase()` / `reasonCase()` give the enums (null for a
+ * value this SDK version does not know yet). A body that is signed but is not a ProofAge webhook
+ * never gets here: the middleware answers 400 INVALID_PAYLOAD.
+ *
  * Answer 2xx quickly; anything else (or a timeout) makes ProofAge retry the same delivery.
  */
-class ProofAgeWebhookController extends Controller
+class ProofAgeWebhookController
 {
     public function handle(Request $request): JsonResponse
     {
+        /** @var WebhookDelivery $delivery */
+        $delivery = $request->attributes->get(VerifyWebhookSignature::DELIVERY);
+
         // A retried delivery carries the same id, so it is processed once. (Resending from the
         // console creates a new delivery with a new id; the handlers below are idempotent for
         // that case.)
-        $deliveryId = (string) $request->header('X-ProofAge-Webhook-Delivery-Id');
+        $deliveryId = (string) $delivery->deliveryId;
         $seenKey = "proofage-webhook-delivery:{$deliveryId}";
 
         if ($deliveryId !== '' && Cache::has($seenKey)) {
             return response()->json(['status' => 'duplicate']);
         }
 
-        $payload = $request->json()->all();
+        $payload = $delivery->payload;
 
         $user = isset($payload['external_id'])
             ? User::find($payload['external_id'])
@@ -65,15 +75,15 @@ class ProofAgeWebhookController extends Controller
 
         if ($user === null) {
             Log::warning('ProofAge webhook for an unknown user', [
-                'verification_id' => $payload['verification_id'] ?? null,
+                'verification_id' => $delivery->verificationId,
                 'external_id' => $payload['external_id'] ?? null,
             ]);
-        } elseif (($payload['event'] ?? 'status.updated') === 'data.updated') {
-            // A correction of document fields: the status is unchanged and nothing was decided,
-            // so keep the decision as it is and refresh only what you store from `document`.
+        } elseif (! $delivery->isDecision()) {
+            // data.updated: a correction of document fields. The status is unchanged and nothing
+            // was decided, so keep the decision as it is and refresh only what you store from `document`.
             $this->refreshDocumentFields($user, $payload);
         } else {
-            $this->apply($user, $payload);
+            $this->apply($user, $delivery);
         }
 
         if ($deliveryId !== '') {
@@ -98,11 +108,10 @@ class ProofAgeWebhookController extends Controller
         ])->save();
     }
 
-    /**
-     * @param  array<string, mixed>  $payload
-     */
-    private function apply(User $user, array $payload): void
+    private function apply(User $user, WebhookDelivery $delivery): void
     {
+        $payload = $delivery->payload;
+
         // Deliveries can arrive out of order (a retry of an older one after a newer one):
         // never let an older decision overwrite a newer one.
         $decidedAt = Carbon::parse($payload['timestamp']);
@@ -111,32 +120,33 @@ class ProofAgeWebhookController extends Controller
             return;
         }
 
-        $reason = $payload['reason'] ?? null;
+        $reason = $delivery->reasonCase();
 
-        match (VerificationStatus::tryFrom($payload['status'] ?? '')) {
+        match ($delivery->statusCase()) {
             VerificationStatus::APPROVED => $user->markAgeVerified(),
-            VerificationStatus::DECLINED => WebhookReason::isAmlBlocklist($reason)
-                ? $user->blockForBlocklistMatch($reason)
-                : $user->markAgeVerificationFailed($reason),
+            // $reason->scope() is 'aml' for a blocklist match; $reason->outcome() says declined or resubmission.
+            VerificationStatus::DECLINED => $reason?->scope() === 'aml'
+                ? $user->blockForBlocklistMatch($delivery->reason)
+                : $user->markAgeVerificationFailed($delivery->reason),
             // The person can try again on the same verification link.
-            VerificationStatus::RESUBMISSION_REQUESTED => $user->askToRetryVerification($reason),
+            VerificationStatus::RESUBMISSION_REQUESTED => $user->askToRetryVerification($delivery->reason),
             // A person at ProofAge will decide; another webhook follows.
             VerificationStatus::REVIEW => $user->markAgeVerificationPending(),
             VerificationStatus::ABANDONED, VerificationStatus::EXPIRED => $user->clearAgeVerification(),
-            default => Log::warning('Unhandled ProofAge status', ['status' => $payload['status'] ?? null]),
+            default => Log::warning('Unhandled ProofAge status', ['status' => $delivery->status]),
         };
 
         if (($payload['duplicate_detected'] ?? false) === true) {
             Log::notice('ProofAge found the same face on another account', [
-                'verification_id' => $payload['verification_id'],
+                'verification_id' => $delivery->verificationId,
                 'duplicate_count' => $payload['duplicate_count'],
                 'duplicate_of_external_id' => $payload['duplicate_of']['external_id'] ?? null,
             ]);
         }
 
         $user->forceFill([
-            'proofage_verification_id' => $payload['verification_id'],
-            'proofage_status' => $payload['status'],
+            'proofage_verification_id' => $delivery->verificationId,
+            'proofage_status' => $delivery->status,
             'proofage_decided_at' => $decidedAt,
         ])->save();
     }
