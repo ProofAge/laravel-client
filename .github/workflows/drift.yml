@@ -31,5 +31,7 @@ jobs:
       - name: Declaration and catch contract
         run: vendor/bin/phpunit --no-coverage tests/StandardTest.php tests/SdkCatchContractTest.php
 
+      # Runs even when the tests above fail: a red test and a drift are two separate findings.
       - name: Newest SDK and newest standard
+        if: always()
         run: composer run check-drift

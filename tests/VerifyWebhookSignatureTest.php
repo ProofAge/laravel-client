@@ -404,6 +404,21 @@ class VerifyWebhookSignatureTest extends TestCase
         $this->postJson('/plain', ['a' => 1])->assertOk()->assertExactJson(['delivery' => null]);
     }
 
+    public function test_a_numeric_header_name_is_a_401_and_not_a_500(): void
+    {
+        // PHP turns a header named `1` into an int array key; the SDK verifier must not choke on it.
+        $this->app['router']->post('/numeric', fn () => response()->json(['reached' => true]))->middleware('proofage.verify_webhook');
+
+        $server = $this->transformHeadersToServerVars([
+            '1' => 'x',
+            'X-HMAC-Signature' => 'bad',
+            'X-Timestamp' => (string) now()->timestamp,
+            'X-Auth-Client' => 'test-api-key',
+        ]);
+
+        $this->call('POST', '/numeric', [], [], [], $server, '{}')->assertStatus(401);
+    }
+
     public function test_the_check_order_is_unchanged(): void
     {
         // Header presence, then configuration, then the size limit, then the SDK's own sequence.
