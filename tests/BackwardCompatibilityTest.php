@@ -35,10 +35,10 @@ use ProofAge\Sdk\Resources\WorkspaceResource as SdkWorkspaceResource;
 use ProofAge\Sdk\Webhooks\WebhookSignatureVerifier as SdkWebhookSignatureVerifier;
 
 /*
- * Every pre-0.7 name that survives is a real class the SDK's counterpart sits above.
- * These tests pin what a consumer written against 0.6 can still rely on, and pin the
- * one place where the two hierarchies part ways (see UPGRADE.md), so that neither
- * side of that trade-off is changed by accident.
+ * Every pre-0.7 name that survives still works. The resources are Laravel subclasses of the
+ * SDK's; the three exception names are aliases of the SDK's own classes (src/Exceptions/aliases.php),
+ * and the webhook exception is the SDK's with a render() added. These tests pin what a consumer
+ * written against 0.6 can still rely on, so that none of it is changed by accident (see UPGRADE.md).
  */
 class BackwardCompatibilityTest extends TestCase
 {
@@ -79,23 +79,22 @@ class BackwardCompatibilityTest extends TestCase
         $this->assertSame(SdkVerificationResource::GENDER_MALE, VerificationResource::GENDER_MALE);
     }
 
-    public function test_a_401_is_the_laravel_authentication_exception_and_not_the_sdk_one(): void
+    public function test_a_401_is_the_sdk_authentication_exception_under_its_old_laravel_name_too(): void
     {
         Http::fake(['api.test.com/*' => Http::response(['error' => ['message' => 'Invalid API key', 'code' => 'UNAUTHORIZED']], 401)]);
 
         $thrown = $this->thrownBy(fn () => $this->client()->workspace()->get());
 
         $this->assertInstanceOf(AuthenticationException::class, $thrown);
-        // Not the SDK's own AuthenticationException: single inheritance forces a choice, and
-        // keeping the pre-0.7 catch working wins over matching the SDK's 401 subclass, which
-        // no consumer can yet be catching — that namespace ships for the first time in 0.7.0.
-        $this->assertNotInstanceOf(SdkAuthenticationException::class, $thrown);
+        // The old Laravel name is an alias of the SDK class, so both names match the same object.
+        $this->assertInstanceOf(SdkAuthenticationException::class, $thrown);
+        $this->assertSame(SdkAuthenticationException::class, $thrown::class);
         $this->assertInstanceOf(SdkProofAgeException::class, $thrown);
         $this->assertSame(401, $thrown->getCode());
         $this->assertSame('UNAUTHORIZED', $thrown->getErrorCode());
     }
 
-    public function test_a_422_is_the_laravel_validation_exception_and_not_the_sdk_one_and_keeps_get_errors(): void
+    public function test_a_422_is_the_sdk_validation_exception_under_its_old_laravel_name_too_and_keeps_get_errors(): void
     {
         Http::fake(['api.test.com/*' => Http::response([
             'error' => ['message' => 'Validation failed'],
@@ -105,9 +104,8 @@ class BackwardCompatibilityTest extends TestCase
         $thrown = $this->thrownBy(fn () => $this->client()->verifications()->create(['callback_url' => 'x']));
 
         $this->assertInstanceOf(ValidationException::class, $thrown);
-        $this->assertNotInstanceOf(SdkValidationException::class, $thrown);
+        $this->assertInstanceOf(SdkValidationException::class, $thrown);
         $this->assertInstanceOf(SdkProofAgeException::class, $thrown);
-        // getErrors() survives the re-parenting because it comes from the shared SDK trait.
         $this->assertSame(['callback_url' => ['The callback url field is required.']], $thrown->getErrors());
     }
 
@@ -168,9 +166,8 @@ class BackwardCompatibilityTest extends TestCase
     {
         // Before 0.7.0 this was the documented handler — examples/laravel-usage.php used it
         // as the sole catch in five methods. If a 401 or a 422 stops matching it, an upgrade
-        // turns handled API errors into 500s with nothing at upgrade time to say so. The
-        // Laravel subclasses therefore descend from the Laravel base, which descends from the
-        // SDK base, so a catch on either base still matches.
+        // turns handled API errors into 500s with nothing at upgrade time to say so. The old
+        // names are aliases of the SDK classes, so a catch on either base still matches.
         Http::fake(['api.test.com/*' => Http::response(['error' => ['message' => 'nope']], $status)]);
 
         $thrown = $this->thrownBy(fn () => $this->client()->workspace()->get());
@@ -180,9 +177,22 @@ class BackwardCompatibilityTest extends TestCase
         $this->assertInstanceOf(SdkProofAgeException::class, $thrown, "status {$status}");
     }
 
+    public function test_the_laravel_base_now_also_catches_a_transport_failure(): void
+    {
+        // Until the aliases, the Laravel base missed TransportException, and the catch-all had to be
+        // the SDK base. Now the two names are one class, so `catch (Laravel\ProofAgeException)` sees it.
+        Http::fake(function () {
+            throw new ConnectionException('Connection refused');
+        });
+
+        $thrown = $this->thrownBy(fn () => $this->client(['retry_attempts' => 1])->workspace()->get());
+
+        $this->assertInstanceOf(TransportException::class, $thrown);
+        $this->assertInstanceOf(ProofAgeException::class, $thrown);
+    }
+
     public function test_the_laravel_validation_exception_still_exposes_its_errors(): void
     {
-        // getErrors() comes from the SDK trait rather than from SDK inheritance now.
         Http::fake(['api.test.com/*' => Http::response([
             'error' => ['message' => 'invalid'],
             'errors' => ['external_id' => ['The external id field is required.']],
@@ -303,9 +313,8 @@ class BackwardCompatibilityTest extends TestCase
     {
         $exception = new WebhookVerificationException('INVALID_SIGNATURE', 'HMAC signature is invalid');
 
-        // Same trade as the 401 and 422 classes: it descends from the Laravel base so the
-        // pre-0.7 catch keeps working, and carries the SDK's body through a shared trait.
-        $this->assertNotInstanceOf(SdkWebhookVerificationException::class, $exception);
+        // A real class, not an alias: it adds render() to the SDK's class, which Laravel's handler calls.
+        $this->assertInstanceOf(SdkWebhookVerificationException::class, $exception);
         $this->assertInstanceOf(ProofAgeException::class, $exception);
         $this->assertInstanceOf(SdkProofAgeException::class, $exception);
 
@@ -349,33 +358,19 @@ class BackwardCompatibilityTest extends TestCase
         $this->assertTrue(WebhookReason::isAmlBlocklist('aml.blocklist.face_match'));
     }
 
-    public function test_the_retained_laravel_exception_classes_are_marked_deprecated_with_advice_that_works(): void
+    public function test_the_three_aliases_are_marked_deprecated_until_2_0_and_the_webhook_class_is_not(): void
     {
-        // The notice is what an IDE shows on hover, so it is the advice most likely to be
-        // followed. "Catch ProofAge\Sdk\Exceptions\ValidationException instead" would send
-        // every 422 past the reader's handler (see test_a_422_is_the_laravel_validation_exception...).
-        $base = $this->docCommentAsProse(ProofAgeException::class);
+        // Reflection on an alias returns the SDK class, which carries no notice, so the stub files
+        // that PHPStan and IDEs read are checked as text.
+        foreach (['ProofAgeException', 'AuthenticationException', 'ValidationException'] as $name) {
+            $source = (string) file_get_contents(__DIR__."/../src/Exceptions/{$name}.php");
 
-        $this->assertStringContainsString('@deprecated', $base);
-        $this->assertStringContainsString('Catch ProofAge\Sdk\Exceptions\ProofAgeException instead', $base, 'The SDK base is a strict superset of the Laravel base, so this advice is right.');
-
-        foreach ([AuthenticationException::class, ValidationException::class, WebhookVerificationException::class] as $class) {
-            $doc = $this->docCommentAsProse($class);
-            $short = substr(strrchr($class, '\\'), 1);
-
-            $this->assertStringContainsString('@deprecated', $doc, "{$class} must carry the 0.7.0 deprecation notice.");
-            $this->assertStringNotContainsString("Catch ProofAge\\Sdk\\Exceptions\\{$short} instead", $doc, "{$class}: that catch never matches inside a Laravel application.");
-            $this->assertStringContainsString('or ProofAge\Sdk\Exceptions\ProofAgeException for every error', $doc, "{$class} must name the one SDK class that does catch it.");
-            $this->assertStringContainsString("ProofAge\\Sdk\\Exceptions\\{$short} does not match", $doc, "{$class} must say which SDK name does not match it.");
+            $this->assertStringContainsString('@deprecated since 0.7.0, removed in 2.0', $source, "{$name} must carry the deprecation notice.");
+            $this->assertStringContainsString('catch that name', $source, "{$name} must say what to catch instead.");
+            $this->assertStringNotContainsString('removed in 1.0', $source);
         }
-    }
 
-    /** The class docblock with the comment decoration and line wrapping removed. */
-    private function docCommentAsProse(string $class): string
-    {
-        $doc = (string) (new \ReflectionClass($class))->getDocComment();
-
-        return trim((string) preg_replace('/\s*\n\s*\*\s*/', ' ', $doc));
+        $this->assertStringNotContainsString('@deprecated', (string) (new \ReflectionClass(WebhookVerificationException::class))->getDocComment());
     }
 
     /**

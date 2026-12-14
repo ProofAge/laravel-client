@@ -33,7 +33,8 @@
             "ProofAge\\Laravel\\": "src/"
         },
         "files": [
-            "src/Support/dump-casters.php"
+            "src/Support/dump-casters.php",
+            "src/Exceptions/aliases.php"
         ]
     },
     "autoload-dev": {

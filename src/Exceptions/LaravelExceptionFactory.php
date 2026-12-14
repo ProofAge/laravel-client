@@ -2,35 +2,32 @@
 
 namespace ProofAge\Laravel\Exceptions;
 
+use ProofAge\Sdk\Exceptions\DefaultExceptionFactory;
 use ProofAge\Sdk\Exceptions\ExceptionFactory;
-use ProofAge\Sdk\Exceptions\ProofAgeException as SdkProofAgeException;
+use ProofAge\Sdk\Exceptions\ProofAgeException;
 use ProofAge\Sdk\Http\Response;
 
 /**
- * Makes the SDK client throw this package's exception classes.
- *
- * Every class here descends from the Laravel base, which descends from the SDK base, so a
- * pre-0.7 `catch` on any Laravel name keeps matching and a `catch` on
- * ProofAge\Sdk\Exceptions\ProofAgeException catches everything. The SDK's own 401 and 422
- * classes are not in that chain (PHP allows one parent), so nothing built here matches a
- * `catch` on ProofAge\Sdk\Exceptions\AuthenticationException or ValidationException. The
- * mapping is the SDK's own (401, 422, everything else) plus the response-less configuration
- * failures; the client never names an exception class itself, so nothing here has to be kept
- * in sync per resource method.
+ * Hands the SDK client the SDK's own exception classes. Since the three pre-0.7 Laravel names are
+ * aliases of SDK classes (src/Exceptions/aliases.php), nothing here maps a status to a Laravel
+ * class any more: the mapping, including every kind added later, is DefaultExceptionFactory's.
  */
 final class LaravelExceptionFactory implements ExceptionFactory
 {
-    public function fromResponse(Response $response): SdkProofAgeException
+    private readonly DefaultExceptionFactory $sdk;
+
+    public function __construct()
     {
-        return match ($response->status()) {
-            401 => AuthenticationException::fromResponse($response),
-            422 => ValidationException::fromResponse($response),
-            default => ProofAgeException::fromResponse($response),
-        };
+        $this->sdk = new DefaultExceptionFactory;
+    }
+
+    public function fromResponse(Response $response): ProofAgeException
+    {
+        return $this->sdk->fromResponse($response);
     }
 
     public function configuration(string $message, ?\Throwable $previous = null): ProofAgeException
     {
-        return new ProofAgeException($message, 0, $previous);
+        return $this->sdk->configuration($message, $previous);
     }
 }

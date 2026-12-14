@@ -2,20 +2,15 @@
 
 namespace ProofAge\Laravel\Exceptions;
 
-use ProofAge\Sdk\Exceptions\Concerns\DescribesWebhookFailure;
+use ProofAge\Sdk\Exceptions\WebhookVerificationException as SdkWebhookVerificationException;
 
 /**
- * Descends from the Laravel base for the same reason as ValidationException, and adds the
- * render() Laravel's exception handler calls to turn a rejected webhook into a JSON response.
- *
- * @deprecated since 0.7.0, removed in 1.0. Still the class the middleware throws for a rejected
- *             webhook: catch this name for that, or ProofAge\Sdk\Exceptions\ProofAgeException for
- *             every error. ProofAge\Sdk\Exceptions\WebhookVerificationException does not match it.
+ * The SDK's webhook failure, plus the render() Laravel's exception handler calls to turn a
+ * rejected webhook into a JSON response. The constructor and toArray() are the SDK's. This stays a
+ * real class, not an alias, because the SDK's class has no render().
  */
-class WebhookVerificationException extends ProofAgeException
+class WebhookVerificationException extends SdkWebhookVerificationException
 {
-    use DescribesWebhookFailure;
-
     public function render($request)
     {
         return response()->json($this->toArray(), $this->statusCode);

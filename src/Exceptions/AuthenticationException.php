@@ -2,12 +2,11 @@
 
 namespace ProofAge\Laravel\Exceptions;
 
-/**
- * Descends from the Laravel base rather than from ProofAge\Sdk\Exceptions\AuthenticationException,
- * so that a pre-0.7 `catch (ProofAge\Laravel\Exceptions\ProofAgeException)` still sees a 401.
- *
- * @deprecated since 0.7.0, removed in 1.0. Still the class thrown for a 401 inside a Laravel
- *             application: catch this name for a 401, or ProofAge\Sdk\Exceptions\ProofAgeException
- *             for every error. ProofAge\Sdk\Exceptions\AuthenticationException does not match it.
- */
-class AuthenticationException extends ProofAgeException {}
+// At run time this name is an alias of the SDK class (src/Exceptions/aliases.php). The declaration
+// below never runs; it is here so that PHPStan, Psalm and IDEs resolve the name.
+if (false) {
+    /**
+     * @deprecated since 0.7.0, removed in 2.0. The same class as ProofAge\Sdk\Exceptions\AuthenticationException: catch that name.
+     */
+    class AuthenticationException extends \ProofAge\Sdk\Exceptions\AuthenticationException {}
+}
