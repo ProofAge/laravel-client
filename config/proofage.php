@@ -38,8 +38,9 @@ return [
 
     /*
      * Attempts for media downloads, which run from a queue whose backoff owns
-     * the wait. 1 means no in-process retry. Raising it retries connection
-     * failures only; an HTTP status, 429 included, is never retried here.
+     * the wait. 1 means no in-process retry. Raising it retries only failures
+     * before the request left (DNS, refused connection, TLS handshake); a timeout or a dropped
+     * connection is not retried, and neither is an HTTP status, 429 included.
      */
     'download_retry_attempts' => (int) env('PROOFAGE_DOWNLOAD_RETRY_ATTEMPTS', 1),
 

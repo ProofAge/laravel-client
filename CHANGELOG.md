@@ -17,7 +17,7 @@
   "Rate limits and queues".
 - Inherited from the SDK: a `GET` is retried after a 408; a `POST` whose 429 has no `Retry-After` is retried; a
   `409 IDEMPOTENCY_KEY_IN_PROGRESS` waits up to the cap (it was up to 10 seconds); an id that is empty, `.`, `..` or contains
-  `/`, `?` or `#` throws `\InvalidArgumentException` before the request.
+  `/`, `?` or `#` throws `\InvalidArgumentException` before the request. A `POST` is retried up to `retry_attempts` after a never-sent connection failure (DNS, refused connection, TLS handshake), so with the API unreachable it fails after three connect attempts and two `retry_delay` sleeps instead of at once. With `download_retry_attempts` above 1 a download is retried only after a failure before the request left (cURL errno 6, 7, 35), no longer after a timeout or a dropped connection.
 - `webhookSubscriptions()->delete()` is not retried after a 5xx or a timeout.
 - The middleware answers a correctly signed body that is not a ProofAge webhook with 400 `INVALID_PAYLOAD`; a payload without
   `event` reads as `status.updated`.
