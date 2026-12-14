@@ -2,8 +2,10 @@
 
 ## 0.20 to the next minor
 
-Nothing has to change: every `catch`, `instanceof`, `extends` and `new` on the old exception names, every
-resource method, config key, facade method and the middleware alias keep working. The client and the
+Nothing has to change in code: every `catch`, `instanceof`, `extends` and `new` on the old exception names, every
+resource method, config key, facade method and the middleware alias keep working. Check two things in tests and
+workers: a test that signs an arbitrary body (not a ProofAge webhook) is now answered 400 `INVALID_PAYLOAD`, and a
+queue job that meets a 429 may now wait much longer (below). The client and the
 webhook middleware now throw the PHP SDK's own exception classes, and the three old Laravel names are
 aliases of them (`ProofAge\Laravel\Exceptions\ProofAgeException`, `AuthenticationException` and
 `ValidationException` are the same classes as `ProofAge\Sdk\Exceptions\*`). The package declares
@@ -22,10 +24,17 @@ What is different:
   old base still receives them.
 - A 429 whose `Retry-After` is at most `retry_after_cap` (60 seconds by default,
   `PROOFAGE_RETRY_AFTER_CAP`) is waited out for exactly that long, where the client used to back off by `retry_delay` (one second by default). In a web request that holds a
-  PHP-FPM worker for that time, and a queue worker's default `--timeout=60` can kill a job that sleeps near
-  a minute: lower the cap or catch `RateLimitException` (README, "Rate limits and queues"). With an older
+  PHP-FPM worker for that time. The waits are cumulative (the default 3 attempts mean two waits of up to 60 seconds, plus
+  request timeouts), and with Laravel's queue defaults (`--tries=1`, `--timeout=60`) a job that runs past its timeout is
+  failed into `failed_jobs` and the worker is killed, not retried. Set the job's `$timeout` above the worst case, lower
+  the cap, or catch `RateLimitException` and `release($e->retryAfter ?? 60)` with `$tries` above 1 (README, "Rate limits
+  and queues"). A cap of `0` raises a 429 that carries a `Retry-After` at once; one without it still backs off by
+  `retry_delay`. With an older
   published `config/proofage.php` the default applies without you adding the key.
 - `webhookSubscriptions()->delete()` is not retried after a 5xx or a timeout.
+- Inherited from the SDK: a `GET` is retried after a 408; a `POST` whose 429 has no `Retry-After` is now retried; a
+  `409 IDEMPOTENCY_KEY_IN_PROGRESS` waits up to the cap (it was up to 10 seconds); an id that is empty, `.`, `..` or
+  contains `/`, `?` or `#` throws `\InvalidArgumentException` before any request is sent.
 - The webhook middleware answers a correctly signed body that is not a ProofAge webhook (not a JSON object
   with a `verification_id` and a `status`) with 400 `INVALID_PAYLOAD`. It used to let it through.
 - A webhook payload without `event` reads as `status.updated`.

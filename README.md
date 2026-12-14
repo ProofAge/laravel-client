@@ -560,20 +560,31 @@ with `instanceof`. See `UPGRADE.md`.
 ### Rate limits and queues
 
 A 429 whose `Retry-After` is at most `retry_after_cap` seconds (60 by default, `PROOFAGE_RETRY_AFTER_CAP`) is waited out
-through `Illuminate\Support\Sleep` and retried; above the cap, or with the cap at `0`, `RateLimitException` is raised at once
-and `$e->retryAfter` holds the wait. `retryAfter` is `null` when the API sent none, and a `429 REAUTH_RATE_LIMITED`
+through `Illuminate\Support\Sleep` and retried; above the cap, or with the cap at `0`, a 429 that carries a `Retry-After`
+raises `RateLimitException` at once and `$e->retryAfter` holds the wait. A 429 without a `Retry-After` still backs off by
+`retry_delay` (`retry_attempts` of 1 fails fast on every 429), and then `retryAfter` is `null`. A `429 REAUTH_RATE_LIMITED`
 (which clears over 24 hours) is always raised at once.
+
+The waits are cumulative. With the default `retry_attempts` of 3 a call can wait twice for up to 60 seconds (about 120
+seconds), plus up to three request timeouts of 30 seconds: roughly 210 seconds in the worst case.
 
 Two places need care:
 
 - **A web request** that hits a 429 holds its PHP-FPM worker for the whole wait. Lower the cap, or catch
   `RateLimitException` and answer 429 yourself.
-- **A queue job**: Laravel's default `queue:work --timeout=60` can kill a job that sleeps close to a minute (the queue
-  retries it, so nothing breaks, but the attempt is wasted). Set the cap below the worker timeout in that job's
-  workspace, or hand the wait back to the queue:
+- **A queue job**: with Laravel's defaults (`queue:work --tries=1 --timeout=60`) a job that runs past its timeout is
+  **failed into `failed_jobs`** and the worker process is killed; it is not retried. One 60-second wait is enough to hit
+  that. Pick one of:
+  - set the job's `$timeout` above the worst case (and the worker's `--timeout` and the queue connection's
+    `retry_after` above that);
+  - lower `retry_after_cap` for that workspace, so a long wait becomes a `RateLimitException`;
+  - catch `RateLimitException` and give the wait back to the queue, with `$tries` above 1 so the release is not the last
+    attempt:
 
 ```php
 use ProofAge\Sdk\Exceptions\RateLimitException;
+
+public int $tries = 5;
 
 public function handle(): void
 {

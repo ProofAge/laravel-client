@@ -68,6 +68,7 @@ return [
     'timeout' => env('PROOFAGE_TIMEOUT', 30),
     'retry_attempts' => env('PROOFAGE_RETRY_ATTEMPTS', 3),
     'retry_delay' => env('PROOFAGE_RETRY_DELAY', 1000), // milliseconds
+    'retry_after_cap' => env('PROOFAGE_RETRY_AFTER_CAP', 60), // seconds a 429's Retry-After is waited out
     'download_retry_attempts' => env('PROOFAGE_DOWNLOAD_RETRY_ATTEMPTS', 1),
     'webhook_tolerance' => env('PROOFAGE_WEBHOOK_TOLERANCE', 300), // seconds
 ];

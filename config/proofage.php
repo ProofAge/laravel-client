@@ -27,9 +27,12 @@ return [
 
     /*
      * The longest Retry-After, in seconds, that a 429 is waited out for. Within it the client sleeps
-     * and tries again; above it, or with 0, it raises ProofAge\Sdk\Exceptions\RateLimitException at
-     * once with the wait in `retryAfter`. A queue worker's default `--timeout=60` can kill a job that
-     * sleeps close to a minute: see "Rate limits and queues" in the README.
+     * and tries again; above it, or with 0, a 429 that carries a Retry-After raises
+     * ProofAge\Sdk\Exceptions\RateLimitException at once with the wait in `retryAfter`. A 429 without
+     * a Retry-After still backs off by retry_delay; retry_attempts 1 fails fast on every 429.
+     * The waits add up: with 3 attempts, two waits of up to 60 s. Under Laravel's default queue
+     * settings (--tries=1, --timeout=60) a job that runs past its timeout is failed, not retried:
+     * see "Rate limits and queues" in the README.
      */
     'retry_after_cap' => (int) env('PROOFAGE_RETRY_AFTER_CAP', 60),
 

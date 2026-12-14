@@ -125,7 +125,8 @@ class ProofAgeWebhookController
         match ($delivery->statusCase()) {
             VerificationStatus::APPROVED => $user->markAgeVerified(),
             // $reason->scope() is 'aml' for a blocklist match; $reason->outcome() says declined or resubmission.
-            VerificationStatus::DECLINED => $reason?->scope() === 'aml'
+            // A reason this SDK version does not know has no case: fall back to the code's prefix.
+            VerificationStatus::DECLINED => ($reason?->scope() === 'aml' || str_starts_with((string) $delivery->reason, 'aml.'))
                 ? $user->blockForBlocklistMatch($delivery->reason)
                 : $user->markAgeVerificationFailed($delivery->reason),
             // The person can try again on the same verification link.

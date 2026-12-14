@@ -91,8 +91,12 @@ ProofAge retries a delivery your endpoint did not accept, and signs every retry 
   (`PROOFAGE_RETRY_ATTEMPTS`, 3), `retry_delay` (`PROOFAGE_RETRY_DELAY`, 1000 ms),
   `retry_after_cap` (`PROOFAGE_RETRY_AFTER_CAP`, 60 s: a 429 whose `Retry-After` is within it is waited out
   through `Illuminate\Support\Sleep`, above it `RateLimitException` is raised at once with the wait in
-  `retryAfter`; `0` never waits; a queue worker's default `--timeout=60` can kill a job that sleeps near a minute, so
-  lower the cap there or catch `RateLimitException` and `release($e->retryAfter ?? 60)`),
+  `retryAfter`; `0` raises a 429 that carries a `Retry-After` at once, while a 429 without one still backs off by
+  `retry_delay` (`retry_attempts` 1 fails fast on every 429). The waits are cumulative: the default 3 attempts mean
+  two waits of up to 60 s, about 120 s, plus request timeouts. With Laravel's defaults (`--tries=1`, `--timeout=60`)
+  a job that runs past its timeout is failed into `failed_jobs` and the worker is killed, not retried: set the
+  job's `$timeout` above the worst case, lower the cap, or catch `RateLimitException` and
+  `release($e->retryAfter ?? 60)` with `$tries` above 1),
   `download_retry_attempts` (`PROOFAGE_DOWNLOAD_RETRY_ATTEMPTS`, 1), `webhook_tolerance`
   (`PROOFAGE_WEBHOOK_TOLERANCE`, 300 s), `webhook_max_body_bytes`
   (`PROOFAGE_WEBHOOK_MAX_BODY_BYTES`, 1048576).

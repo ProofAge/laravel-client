@@ -11,7 +11,13 @@
 - `get_class()`, `$e::class` and Sentry issue titles show the SDK names. `catch (ProofAge\Laravel\Exceptions\ProofAgeException)` now also
   catches `TransportException`.
 - A 429 is waited out for its `Retry-After` up to `retry_after_cap` (60 seconds by default), where it used to wait `retry_delay`.
-  Above the cap, or with `0`, `RateLimitException` is raised at once with the wait in `retryAfter`.
+  Above the cap, or with `0`, a 429 that carries a `Retry-After` raises `RateLimitException` at once with the wait in
+  `retryAfter`; a 429 without one still backs off by `retry_delay`. The waits are cumulative, and under Laravel's queue
+  defaults (`--tries=1`, `--timeout=60`) a job that outruns its timeout is failed, not retried: see the README's
+  "Rate limits and queues".
+- Inherited from the SDK: a `GET` is retried after a 408; a `POST` whose 429 has no `Retry-After` is retried; a
+  `409 IDEMPOTENCY_KEY_IN_PROGRESS` waits up to the cap (it was up to 10 seconds); an id that is empty, `.`, `..` or contains
+  `/`, `?` or `#` throws `\InvalidArgumentException` before the request.
 - `webhookSubscriptions()->delete()` is not retried after a 5xx or a timeout.
 - The middleware answers a correctly signed body that is not a ProofAge webhook with 400 `INVALID_PAYLOAD`; a payload without
   `event` reads as `status.updated`.
