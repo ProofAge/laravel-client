@@ -2,7 +2,9 @@
 
 namespace ProofAge\Laravel\Tests;
 
+use GuzzleHttp\Exception\ConnectException;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Http;
 use ProofAge\Laravel\Http\IlluminateHttpClient;
 use ProofAge\Laravel\ProofAgeClient;
@@ -163,6 +165,42 @@ class IlluminateHttpClientTest extends TestCase
             $this->assertInstanceOf(ConnectionException::class, $e->getPrevious());
             $this->assertInstanceOf(ProofAgeException::class, $e, 'A transport failure belongs to the SDK exception family.');
             $this->assertNull($e->getResponse());
+        }
+    }
+
+    public function test_a_failure_that_never_left_says_so_and_a_timeout_does_not(): void
+    {
+        $cases = [
+            'refused' => [7, false],
+            'dns' => [6, false],
+            'tls handshake' => [35, false],
+            'timeout' => [28, true],
+        ];
+
+        foreach ($cases as $name => [$errno, $mayHaveBeenSent]) {
+            Http::swap(new Factory);
+            Http::fake(function () use ($errno) {
+                throw new ConnectionException("cURL error {$errno}", 0, new ConnectException("cURL error {$errno}", new \GuzzleHttp\Psr7\Request('GET', 'https://api.test.com'), null, ['errno' => $errno]));
+            });
+
+            try {
+                (new IlluminateHttpClient)->send($this->request());
+                $this->fail('Expected a TransportException.');
+            } catch (TransportException $e) {
+                $this->assertSame($mayHaveBeenSent, $e->requestMayHaveBeenSent(), $name);
+            }
+        }
+
+        Http::swap(new Factory);
+        Http::fake(function () {
+            throw new ConnectionException('no cause');
+        });
+
+        try {
+            (new IlluminateHttpClient)->send($this->request());
+            $this->fail('Expected a TransportException.');
+        } catch (TransportException $e) {
+            $this->assertTrue($e->requestMayHaveBeenSent(), 'Without a cause the safe answer is that it may have been sent.');
         }
     }
 

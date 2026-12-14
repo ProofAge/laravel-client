@@ -2,6 +2,7 @@
 
 namespace ProofAge\Laravel\Http;
 
+use GuzzleHttp\Exception\ConnectException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response as IlluminateResponse;
@@ -34,7 +35,7 @@ final class IlluminateHttpClient implements HttpClient
         try {
             $illuminate = $this->dispatch($pending, $request);
         } catch (ConnectionException $e) {
-            throw new TransportException($e->getMessage(), 0, $e);
+            throw new TransportException($e->getMessage(), 0, $e, requestMayHaveBeenSent: ! self::neverLeft($e));
         }
 
         return new Response(
@@ -43,6 +44,23 @@ final class IlluminateHttpClient implements HttpClient
             $illuminate->toPsrResponse()->getBody(),
             $request,
         );
+    }
+
+    /**
+     * Whether the failure proves no byte of the request reached the server: cURL could not resolve the
+     * host (6), connect (7) or finish the TLS handshake (35). Anything else, a timeout above all, may have
+     * happened after the server received the request, which is what the SDK needs to know before it
+     * repeats a POST or a download.
+     */
+    private static function neverLeft(ConnectionException $e): bool
+    {
+        $cause = $e->getPrevious();
+
+        if (! $cause instanceof ConnectException) {
+            return false;
+        }
+
+        return in_array($cause->getHandlerContext()['errno'] ?? null, [6, 7, 35], true);
     }
 
     private function dispatch(PendingRequest $pending, Request $request): IlluminateResponse

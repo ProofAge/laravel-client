@@ -2,6 +2,8 @@
 
 namespace ProofAge\Laravel\Tests;
 
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Psr7\Request;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
@@ -387,7 +389,8 @@ class VerificationResourceTest extends TestCase
             $calls++;
 
             if ($calls === 1) {
-                throw new ConnectionException('Connection timed out');
+                // cURL error 7: the connection was refused, so the request never left.
+                throw new ConnectionException('Connection refused', 0, new ConnectException('Connection refused', new Request('GET', 'https://api.test.com'), null, ['errno' => 7]));
             }
 
             return Http::response('bytes', 200);
