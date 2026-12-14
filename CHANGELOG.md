@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.21.0 - 2026-12-14
 
 ### Changed
 
+- Requires `proofage/php-sdk` ^0.19.0, which implements ProofAge SDK standard v1.
 - The client and the `proofage.verify_webhook` middleware throw the PHP SDK's exception classes. The three old names
   (`ProofAge\Laravel\Exceptions\ProofAgeException`, `AuthenticationException`, `ValidationException`) are aliases of the SDK
   classes, registered when the autoloader loads, so every `catch`, `instanceof`, `extends` and `new` on them still works.
